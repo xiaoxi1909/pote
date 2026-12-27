@@ -1,0 +1,424 @@
+import { randomUUID } from "node:crypto";
+import type { ZodType } from "zod";
+import type { LibraryStore } from "./storage.js";
+
+export type ModelRole = "spark" | "draft" | "ledger" | "critic";
+
+export interface ModelProvider {
+  id: string;
+  name: string;
+  preset: "deepseek" | "qwen" | "openai" | "ollama" | "custom";
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  temperature?: number;
+  enabled: boolean;
+}
+
+export interface PublicModelProvider extends Omit<ModelProvider, "apiKey"> {
+  hasKey: boolean;
+  keyPreview: string;
+}
+
+export interface ModelsConfig {
+  providers: ModelProvider[];
+  roles: Record<ModelRole, string | null>;
+  raceProviderIds: string[];
+}
+
+export interface PublicModelsConfig {
+  providers: PublicModelProvider[];
+  roles: Record<ModelRole, string | null>;
+  raceProviderIds: string[];
+}
+
+export const PROVIDER_PRESETS: Record<
+  ModelProvider["preset"],
+  { label: string; baseUrl: string; defaultModel: string; note: string }
+> = {
+  deepseek: {
+    label: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    defaultModel: "deepseek-v4.1-flash",
+    note: "按你当前 API 平台实际开放的模型 ID 可随时修改（例如 deepseek-v4.1-flash / deepseek-chat / deepseek-reasoner）",
+  },
+  qwen: {
+    label: "通义千问 (DashScope)",
+    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    defaultModel: "qwen-plus",
+    note: "阿里云百炼 OpenAI 兼容接口",
+  },
+  openai: {
+    label: "OpenAI",
+    baseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4.1-mini",
+    note: "也可填任意兼容 OpenAI 的中转站",
+  },
+  ollama: {
+    label: "Ollama (本地)",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    defaultModel: "qwen2.5:14b",
+    note: "本地运行无需真实 API Key（可留空）",
+  },
+  custom: {
+    label: "自定义 OpenAI 兼容",
+    baseUrl: "https://",
+    defaultModel: "",
+    note: "支持 SiliconFlow / OpenRouter / Gemini 兼容端 / Claude 代理 / 任意 v1/chat/completions",
+  },
+};
+
+function defaultModelsConfig(): ModelsConfig {
+  const dsId = "deepseek-default";
+  return {
+    providers: [
+      {
+        id: dsId,
+        name: "DeepSeek V4.1 Flash",
+        preset: "deepseek",
+        baseUrl: PROVIDER_PRESETS.deepseek.baseUrl,
+        model: PROVIDER_PRESETS.deepseek.defaultModel,
+        apiKey: "",
+        temperature: 0.9,
+        enabled: true,
+      },
+    ],
+    roles: {
+      spark: dsId,
+      draft: dsId,
+      ledger: dsId,
+      critic: dsId,
+    },
+    raceProviderIds: [dsId],
+  };
+}
+
+export function maskKey(key: string): string {
+  const trimmed = key.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= 8) return "****";
+  return `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}`;
+}
+
+export function toPublicModelsConfig(cfg: ModelsConfig): PublicModelsConfig {
+  return {
+    providers: cfg.providers.map(({ apiKey, ...rest }) => ({
+      ...rest,
+      hasKey: Boolean(apiKey.trim()) || rest.preset === "ollama",
+      keyPreview: maskKey(apiKey),
+    })),
+    roles: { ...cfg.roles },
+    raceProviderIds: [...cfg.raceProviderIds],
+  };
+}
+
+export function loadModelsConfig(store: LibraryStore): ModelsConfig {
+  const fallback = defaultModelsConfig();
+  const raw = store.readJsonFile<Partial<ModelsConfig> | null>(
+    store.modelsPath,
+    null,
+  );
+  if (!raw || !Array.isArray(raw.providers) || raw.providers.length === 0) {
+    return fallback;
+  }
+  return {
+    providers: raw.providers,
+    roles: {
+      spark: raw.roles?.spark ?? raw.providers[0]?.id ?? null,
+      draft: raw.roles?.draft ?? raw.providers[0]?.id ?? null,
+      ledger: raw.roles?.ledger ?? raw.providers[0]?.id ?? null,
+      critic: raw.roles?.critic ?? raw.providers[0]?.id ?? null,
+    },
+    raceProviderIds: Array.isArray(raw.raceProviderIds)
+      ? raw.raceProviderIds
+      : [],
+  };
+}
+
+export function saveModelsConfig(
+  store: LibraryStore,
+  incoming: {
+    providers: Array<
+      Omit<ModelProvider, "apiKey"> & { apiKey?: string; id?: string }
+    >;
+    roles: Record<ModelRole, string | null>;
+    raceProviderIds: string[];
+  },
+): ModelsConfig {
+  const prev = loadModelsConfig(store);
+  const prevMap = new Map(prev.providers.map((p) => [p.id, p]));
+
+  const providers: ModelProvider[] = incoming.providers.map((p) => {
+    const id = p.id?.trim() || randomUUID();
+    const existing = prevMap.get(id);
+    // Preserve previous key if frontend sent empty/undefined (never force re-entry!)
+    const apiKey =
+      typeof p.apiKey === "string" && p.apiKey.trim().length > 0
+        ? p.apiKey.trim()
+        : (existing?.apiKey ?? "");
+    return {
+      id,
+      name: p.name.trim() || p.model || "未命名模型",
+      preset: p.preset,
+      baseUrl: p.baseUrl.trim().replace(/\/+$/, ""),
+      model: p.model.trim(),
+      apiKey,
+      temperature:
+        typeof p.temperature === "number" &&
+        Number.isFinite(p.temperature) &&
+        p.temperature >= 0 &&
+        p.temperature <= 2
+          ? p.temperature
+          : 0.9,
+      enabled: Boolean(p.enabled),
+    };
+  });
+
+  const validIds = new Set(providers.map((p) => p.id));
+  const pickRole = (id: string | null): string | null =>
+    id && validIds.has(id) ? id : (providers[0]?.id ?? null);
+
+  const next: ModelsConfig = {
+    providers,
+    roles: {
+      spark: pickRole(incoming.roles.spark),
+      draft: pickRole(incoming.roles.draft),
+      ledger: pickRole(incoming.roles.ledger),
+      critic: pickRole(incoming.roles.critic),
+    },
+    raceProviderIds: incoming.raceProviderIds.filter((id) => validIds.has(id)),
+  };
+
+  store.writeJsonFile(store.modelsPath, next, true);
+  return next;
+}
+
+export function getProviderForRole(
+  cfg: ModelsConfig,
+  role: ModelRole,
+): ModelProvider | null {
+  const preferredId = cfg.roles[role];
+  const byRole = preferredId
+    ? cfg.providers.find((p) => p.id === preferredId && p.enabled)
+    : undefined;
+  return byRole ?? cfg.providers.find((p) => p.enabled) ?? null;
+}
+
+export function isProviderConfigured(p: ModelProvider | null): boolean {
+  if (!p || !p.enabled || !p.baseUrl || !p.model) return false;
+  if (p.preset === "ollama") return true;
+  return Boolean(p.apiKey.trim());
+}
+
+export function getChatEndpoint(baseUrl: string): string {
+  const clean = baseUrl.trim().replace(/\/+$/, "");
+  if (clean.endsWith("/chat/completions")) return clean;
+  return `${clean}/chat/completions`;
+}
+
+export interface ChatResult {
+  text: string;
+  latencyMs: number;
+  model: string;
+  providerName: string;
+}
+
+export async function callChat(
+  provider: ModelProvider,
+  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
+  options: {
+    temperature?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+    jsonMode?: boolean;
+  } = {},
+): Promise<ChatResult> {
+  if (!isProviderConfigured(provider)) {
+    throw new Error(
+      `模型「${provider.name}」尚未配置完成（请检查 Base URL、模型 ID 与 API Key）。`,
+    );
+  }
+
+  const endpoint = getChatEndpoint(provider.baseUrl);
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    options.timeoutMs ?? 60_000,
+  );
+  const started = Date.now();
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (provider.apiKey.trim()) {
+    headers.Authorization = `Bearer ${provider.apiKey.trim()}`;
+  }
+
+  const body: Record<string, unknown> = {
+    model: provider.model,
+    messages,
+    temperature: options.temperature ?? provider.temperature ?? 0.9,
+  };
+  if (options.maxTokens) body.max_tokens = options.maxTokens;
+  if (options.jsonMode) body.response_format = { type: "json_object" };
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    const rawText = await res.text();
+    if (!res.ok) {
+      let detail = rawText.slice(0, 300);
+      try {
+        const parsed = JSON.parse(rawText) as {
+          error?: { message?: string };
+          message?: string;
+        };
+        detail = parsed.error?.message || parsed.message || detail;
+      } catch {
+        // Keep raw snippet
+      }
+      throw new Error(
+        `调用 ${provider.name}（${provider.model}）失败 [HTTP ${res.status}]：${detail}`,
+      );
+    }
+
+    const data = JSON.parse(rawText) as {
+      choices?: Array<{
+        message?: { content?: string | Array<{ text?: string }> };
+      }>;
+      model?: string;
+    };
+    const rawContent = data.choices?.[0]?.message?.content;
+    const text =
+      typeof rawContent === "string"
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent.map((part) => part.text ?? "").join("")
+          : "";
+    if (!text.trim()) {
+      throw new Error(`模型「${provider.name}」返回了空内容。`);
+    }
+    return {
+      text: text.trim(),
+      latencyMs: Date.now() - started,
+      model: data.model ?? provider.model,
+      providerName: provider.name,
+    };
+  } catch (err) {
+    if ((err as Error).name === "AbortError") {
+      throw new Error(
+        `调用 ${provider.name} 超时（>${Math.round((options.timeoutMs ?? 60_000) / 1000)}s）。`,
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export function extractJsonBlock(raw: string): string {
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced?.[1]) return fenced[1].trim();
+  const firstObj = raw.indexOf("{");
+  const lastObj = raw.lastIndexOf("}");
+  if (firstObj !== -1 && lastObj > firstObj) {
+    return raw.slice(firstObj, lastObj + 1);
+  }
+  const firstArr = raw.indexOf("[");
+  const lastArr = raw.lastIndexOf("]");
+  if (firstArr !== -1 && lastArr > firstArr) {
+    return raw.slice(firstArr, lastArr + 1);
+  }
+  return raw.trim();
+}
+
+export async function callStructured<T>(
+  provider: ModelProvider,
+  system: string,
+  user: string,
+  schema: ZodType<T>,
+  options: { temperature?: number; maxTokens?: number; timeoutMs?: number } = {},
+): Promise<{ data: T; latencyMs: number; model: string; providerName: string }> {
+  const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+    {
+      role: "system",
+      content: `${system}\n\n【输出铁律】只能输出合法 JSON，不要输出任何额外解释、寒暄或 Markdown 说明。`,
+    },
+    { role: "user", content: user },
+  ];
+
+  // Try once with jsonMode fallback (some custom endpoints reject response_format)
+  let first: ChatResult;
+  try {
+    first = await callChat(provider, messages, { ...options, jsonMode: true });
+  } catch (err) {
+    const msg = (err as Error).message;
+    if (msg.includes("HTTP 400") && msg.toLowerCase().includes("response_format")) {
+      first = await callChat(provider, messages, { ...options, jsonMode: false });
+    } else {
+      throw err;
+    }
+  }
+
+  const parseAttempt = (raw: string) => {
+    const jsonText = extractJsonBlock(raw);
+    const parsed = JSON.parse(jsonText) as unknown;
+    return schema.parse(parsed);
+  };
+
+  try {
+    return {
+      data: parseAttempt(first.text),
+      latencyMs: first.latencyMs,
+      model: first.model,
+      providerName: first.providerName,
+    };
+  } catch (firstErr) {
+    // One clean repair pass
+    const retry = await callChat(
+      provider,
+      [
+        ...messages,
+        { role: "assistant", content: first.text },
+        {
+          role: "user",
+          content: `上一条输出未通过 JSON 结构校验，错误：${(firstErr as Error).message.slice(0, 400)}。\n请严格修复并只输出合法 JSON。`,
+        },
+      ],
+      { ...options, temperature: 0.2, jsonMode: false },
+    );
+    return {
+      data: parseAttempt(retry.text),
+      latencyMs: first.latencyMs + retry.latencyMs,
+      model: retry.model,
+      providerName: retry.providerName,
+    };
+  }
+}
+
+export async function testProvider(
+  provider: ModelProvider,
+): Promise<{ ok: true; latencyMs: number; model: string; reply: string }> {
+  const result = await callChat(
+    provider,
+    [
+      {
+        role: "system",
+        content: "你是一个连通性测试助手，只回答「连接成功」。",
+      },
+      { role: "user", content: "ping" },
+    ],
+    { temperature: 0, maxTokens: 32, timeoutMs: 25_000 },
+  );
+  return {
+    ok: true,
+    latencyMs: result.latencyMs,
+    model: result.model,
+    reply: result.text.slice(0, 80),
+  };
+}

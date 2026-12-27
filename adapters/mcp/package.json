@@ -1,0 +1,10 @@
+{
+  "name": "@novelos/mcp",
+  "version": "0.1.0-m0",
+  "private": true,
+  "type": "module",
+  "description": "Ultra-thin MCP server adapter exposing the same 6 @novelos/core tools (planned for M4).",
+  "dependencies": {
+    "@novelos/core": "0.1.0-m0"
+  }
+}

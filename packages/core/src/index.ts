@@ -1,0 +1,127 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export {
+  BookInputSchema,
+  CANDIDATE_SOURCES,
+  CANDIDATE_STATUSES,
+  CANDIDATE_TYPES,
+  CANON_LEVELS,
+  CHAPTER_STATUSES,
+  CandidateInputSchema,
+  ChapterInputSchema,
+  ENTITY_KINDS,
+  ENTITY_STATUSES,
+  EVENT_KINDS,
+  EntityCardInputSchema,
+  PLAN_SCOPES,
+  PLAN_STATUSES,
+  PROMISE_KINDS,
+  PROMISE_STATES,
+  PROMISE_VISIBILITIES,
+  PromiseInputSchema,
+  QUOTE_STATUSES,
+  REVISION_SOURCES,
+  SCHEMA_VERSION,
+  SUMMARY_SCOPES,
+  StoryContractInputSchema,
+  StoryEventInputSchema,
+  StoryPlanInputSchema,
+  TABLE_NAMES,
+  getSchemaVersion,
+  initDatabase,
+  listTables,
+  openDatabase,
+} from "./schema.js";
+export type { TableName } from "./schema.js";
+
+export {
+  DEFAULT_TASTE_MD,
+  LibraryStore,
+  atomicWriteFile,
+  countChars,
+  sanitizeSegment,
+  sha256,
+} from "./storage.js";
+export type {
+  BookDetail,
+  BookRow,
+  BookSummary,
+  CandidateRow,
+  ChapterRow,
+  EntityCardRow,
+  PromiseRow,
+  StoryContractRow,
+  StoryEventRow,
+  StoryPlanRow,
+} from "./storage.js";
+
+export {
+  PROVIDER_PRESETS,
+  callChat,
+  callStructured,
+  extractJsonBlock,
+  getChatEndpoint,
+  getProviderForRole,
+  isProviderConfigured,
+  loadModelsConfig,
+  maskKey,
+  saveModelsConfig,
+  testProvider,
+  toPublicModelsConfig,
+} from "./ai.js";
+export type {
+  ChatResult,
+  ModelProvider,
+  ModelRole,
+  ModelsConfig,
+  PublicModelProvider,
+  PublicModelsConfig,
+} from "./ai.js";
+
+export {
+  LaunchPackSchema,
+  SEED_EMOTIONS,
+  SEED_ROLES,
+  SEED_RULES,
+  SparkBatchSchema,
+  SparkItemSchema,
+  createBookFromSpark,
+  generateSparks,
+  mixSparks,
+  rollSeeds,
+} from "./spark.js";
+export type { SeedTriple, SparkCard, SparkRaceResult } from "./spark.js";
+
+export const CORE_VERSION = "0.2.0-m1";
+
+/**
+ * Runtime configuration — strictly capped at 3 NOVELOS_* env vars,
+ * ALL with safe zero-config defaults so users can launch & create a book immediately.
+ */
+export interface RuntimeConfig {
+  libraryDir: string;
+  port: number;
+  allowHosts: string[];
+}
+
+export function readRuntimeConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): RuntimeConfig {
+  const rawPort = Number(env.NOVELOS_PORT ?? "4387");
+  const port =
+    Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535
+      ? rawPort
+      : 4387;
+
+  const allowHosts = (env.NOVELOS_ALLOW_HOSTS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  return {
+    libraryDir: env.NOVELOS_LIB_DIR?.trim() || join(homedir(), "NovelOSLibrary"),
+    port,
+    allowHosts,
+  };
+}

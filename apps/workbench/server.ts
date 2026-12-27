@@ -1,0 +1,433 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { extname, join, resolve } from "node:path";
+import {
+  LibraryStore,
+  PROVIDER_PRESETS,
+  createBookFromSpark,
+  generateSparks,
+  getProviderForRole,
+  isProviderConfigured,
+  loadModelsConfig,
+  mixSparks,
+  readRuntimeConfig,
+  rollSeeds,
+  saveModelsConfig,
+  testProvider,
+  toPublicModelsConfig,
+  type ModelProvider,
+  type ModelRole,
+  type SeedTriple,
+  type SparkCard,
+} from "@novelos/core";
+
+const cfg = readRuntimeConfig();
+const store = new LibraryStore(cfg.libraryDir);
+
+// Parse optional CLI flags: --host 0.0.0.0 --port 4387
+const args = process.argv.slice(2);
+let bindHost = "127.0.0.1";
+let port = cfg.port;
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--host" && args[i + 1]) bindHost = args[i + 1]!;
+  if (args[i] === "--port" && args[i + 1]) {
+    const p = Number(args[i + 1]);
+    if (Number.isInteger(p) && p > 0 && p <= 65535) port = p;
+  }
+}
+
+const WEB_DIST = resolve(process.cwd(), "dist/web");
+const ALLOWED_LOCAL = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".ico": "image/x-icon",
+};
+
+function isHostAllowed(hostHeader: string | undefined): boolean {
+  if (!hostHeader) return false;
+  const hostOnly = hostHeader
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, "");
+  if (ALLOWED_LOCAL.has(hostOnly)) return true;
+  for (const pattern of cfg.allowHosts) {
+    const p = pattern.trim().toLowerCase();
+    if (!p) continue;
+    if (p === "*") return true;
+    if (p.startsWith("*.")) {
+      const suffix = p.slice(1); // ".e2b.app"
+      if (hostOnly.endsWith(suffix) && hostOnly.length > suffix.length) return true;
+    } else if (hostOnly === p) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > 4 * 1024 * 1024) {
+      throw new Error("请求体过大（上限 4MB）");
+    }
+    chunks.push(buf);
+  }
+  const text = Buffer.concat(chunks).toString("utf8").trim();
+  if (!text) return {} as T;
+  return JSON.parse(text) as T;
+}
+
+function serveStatic(reqPath: string, res: ServerResponse): void {
+  const safePath = reqPath === "/" ? "/index.html" : reqPath;
+  const fullPath = resolve(WEB_DIST, `.${safePath}`);
+  if (!fullPath.startsWith(WEB_DIST)) {
+    sendJson(res, 403, { error: "Forbidden" });
+    return;
+  }
+
+  let target = fullPath;
+  if (!existsSync(target) || statSync(target).isDirectory()) {
+    target = join(WEB_DIST, "index.html");
+  }
+  if (!existsSync(target)) {
+    sendJson(res, 503, {
+      error: "工作台前端尚未构建，请先运行 npm run build。",
+    });
+    return;
+  }
+  const ext = extname(target);
+  const content = readFileSync(target);
+  res.writeHead(200, {
+    "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
+    "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=3600",
+  });
+  res.end(content);
+}
+
+async function handleApi(
+  method: string,
+  pathname: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<boolean> {
+  if (!pathname.startsWith("/api/")) return false;
+
+  // Health / initial state
+  if (method === "GET" && pathname === "/api/state") {
+    const models = loadModelsConfig(store);
+    const books = store.listBooks();
+    const recentSparks = store.readJsonFile<SparkCard[]>(store.sparksPath, []);
+    sendJson(res, 200, {
+      libraryDir: store.rootDir,
+      models: toPublicModelsConfig(models),
+      presets: PROVIDER_PRESETS,
+      taste: store.readTaste(),
+      books,
+      recentSparks: recentSparks.slice(0, 24),
+    });
+    return true;
+  }
+
+  // Models configuration (keys masked on read, preserved when blank on save)
+  if (method === "PUT" && pathname === "/api/models") {
+    const body = await readJsonBody<{
+      providers: Array<
+        Omit<ModelProvider, "apiKey"> & { apiKey?: string; id?: string }
+      >;
+      roles: Record<ModelRole, string | null>;
+      raceProviderIds: string[];
+    }>(req);
+    const saved = saveModelsConfig(store, body);
+    sendJson(res, 200, { models: toPublicModelsConfig(saved) });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/models/test") {
+    const body = await readJsonBody<{
+      providerId?: string;
+      draft?: Partial<ModelProvider>;
+    }>(req);
+    const models = loadModelsConfig(store);
+    const existing = body.providerId
+      ? models.providers.find((p) => p.id === body.providerId)
+      : undefined;
+    const target: ModelProvider | null = body.draft
+      ? {
+          id: existing?.id ?? "draft",
+          name: body.draft.name ?? existing?.name ?? "测试模型",
+          preset: body.draft.preset ?? existing?.preset ?? "custom",
+          baseUrl: body.draft.baseUrl ?? existing?.baseUrl ?? "",
+          model: body.draft.model ?? existing?.model ?? "",
+          apiKey:
+            body.draft.apiKey && body.draft.apiKey.trim().length > 0
+              ? body.draft.apiKey.trim()
+              : (existing?.apiKey ?? ""),
+          temperature: body.draft.temperature ?? existing?.temperature ?? 0.2,
+          enabled: true,
+        }
+      : (existing ?? null);
+
+    if (!target) {
+      sendJson(res, 404, { error: "未找到要测试的模型配置" });
+      return true;
+    }
+    const result = await testProvider(target);
+    sendJson(res, 200, result);
+    return true;
+  }
+
+  // Taste memory (`taste.md`)
+  if (method === "PUT" && pathname === "/api/taste") {
+    const body = await readJsonBody<{ content: string }>(req);
+    store.writeTaste(String(body.content ?? ""));
+    sendJson(res, 200, { taste: store.readTaste() });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/taste/append") {
+    const body = await readJsonBody<{
+      kind: "like" | "dislike" | "note";
+      text: string;
+    }>(req);
+    const taste = store.appendTaste(body.kind, body.text ?? "");
+    sendJson(res, 200, { taste });
+    return true;
+  }
+
+  // Spark lab: hard-seed roller (works offline, zero API key needed!)
+  if (method === "POST" && pathname === "/api/sparks/seeds") {
+    const body = await readJsonBody<{
+      locked?: Partial<SeedTriple>;
+      previous?: SeedTriple;
+    }>(req);
+    sendJson(res, 200, { seeds: rollSeeds(body.locked, body.previous) });
+    return true;
+  }
+
+  // Spark lab: generate sparks (single model or blind multi-model race)
+  if (method === "POST" && pathname === "/api/sparks/generate") {
+    const body = await readJsonBody<{
+      seeds: SeedTriple;
+      moodHint?: string;
+      feedback?: string;
+      blindRace?: boolean;
+      countPerModel?: number;
+    }>(req);
+    const models = loadModelsConfig(store);
+    const configured = models.providers.filter((p) => isProviderConfigured(p));
+    let selected: ModelProvider[] = [];
+    if (body.blindRace && models.raceProviderIds.length > 1) {
+      selected = configured.filter((p) => models.raceProviderIds.includes(p.id));
+    }
+    if (selected.length === 0) {
+      const primary = getProviderForRole(models, "spark");
+      if (primary) selected = [primary];
+    }
+
+    const race = await generateSparks(store, selected, {
+      seeds: body.seeds ?? rollSeeds(),
+      ...(body.moodHint ? { moodHint: body.moodHint } : {}),
+      ...(body.feedback ? { feedback: body.feedback } : {}),
+      ...(body.countPerModel ? { countPerModel: body.countPerModel } : {}),
+    });
+    sendJson(res, 200, race);
+    return true;
+  }
+
+  // Spark lab: mix two cards
+  if (method === "POST" && pathname === "/api/sparks/mix") {
+    const body = await readJsonBody<{
+      cardA: SparkCard;
+      cardB: SparkCard;
+      note?: string;
+    }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先配置并启用「构思火花」模型 API Key" });
+      return true;
+    }
+    const result = await mixSparks(store, provider, body.cardA, body.cardB, body.note);
+    sendJson(res, 200, result);
+    return true;
+  }
+
+  // Spark lab: reject card -> log into taste.md
+  if (method === "POST" && pathname === "/api/sparks/reject") {
+    const body = await readJsonBody<{ card: SparkCard; reason?: string }>(req);
+    const history = store.readJsonFile<SparkCard[]>(store.sparksPath, []);
+    const updated = history.map((c) =>
+      c.id === body.card.id
+        ? { ...c, status: "rejected" as const, rejectNote: body.reason ?? "" }
+        : c,
+    );
+    store.writeJsonFile(store.sparksPath, updated);
+    const reasonText = body.reason?.trim()
+      ? `讨厌《${body.card.title}》（${body.card.hook.slice(0, 40)}）：${body.reason.trim()}`
+      : `觉得太俗/不想看：《${body.card.title}》—— ${body.card.hook.slice(0, 50)}`;
+    const taste = store.appendTaste("dislike", reasonText);
+    sendJson(res, 200, { taste });
+    return true;
+  }
+
+  // Spark lab: launch a real book from chosen spark card!
+  if (method === "POST" && pathname === "/api/sparks/launch") {
+    const body = await readJsonBody<{ spark: SparkCard; directorNote?: string }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先配置至少一家模型 API Key 再一键开书" });
+      return true;
+    }
+    const detail = await createBookFromSpark(
+      store,
+      provider,
+      body.spark,
+      body.directorNote,
+    );
+    sendJson(res, 201, {
+      detail,
+      books: store.listBooks(),
+      taste: store.readTaste(),
+    });
+    return true;
+  }
+
+  // Manual book creation (10-second path, zero API key needed)
+  if (method === "POST" && pathname === "/api/books") {
+    const body = await readJsonBody<{
+      title: string;
+      genre?: string;
+      styleNotes?: string;
+    }>(req);
+    if (!body.title?.trim()) {
+      sendJson(res, 400, { error: "请输入书名" });
+      return true;
+    }
+    const book = store.createBook({
+      title: body.title.trim(),
+      genre: body.genre ?? "",
+      styleNotes: body.styleNotes ?? "",
+    });
+    store.createChapter(book.slug, {
+      chapterNo: 1,
+      title: "第一章",
+      content: "",
+    });
+    sendJson(res, 201, {
+      detail: store.getBookDetail(book.slug),
+      books: store.listBooks(),
+    });
+    return true;
+  }
+
+  // Per-book routes
+  const bookMatch = pathname.match(/^\/api\/books\/([^/]+)$/);
+  if (method === "GET" && bookMatch?.[1]) {
+    const slug = decodeURIComponent(bookMatch[1]);
+    const detail = store.getBookDetail(slug);
+    if (!detail) {
+      sendJson(res, 404, { error: "未找到该作品" });
+      return true;
+    }
+    sendJson(res, 200, { detail });
+    return true;
+  }
+
+  const chCreateMatch = pathname.match(/^\/api\/books\/([^/]+)\/chapters$/);
+  if (method === "POST" && chCreateMatch?.[1]) {
+    const slug = decodeURIComponent(chCreateMatch[1]);
+    const body = await readJsonBody<{ title: string; content?: string }>(req);
+    const chapter = store.createChapter(slug, {
+      title: body.title?.trim() || "新章节",
+      content: body.content ?? "",
+    });
+    sendJson(res, 201, { chapter, detail: store.getBookDetail(slug) });
+    return true;
+  }
+
+  const chSaveMatch = pathname.match(/^\/api\/books\/([^/]+)\/chapters\/([^/]+)$/);
+  if (method === "PUT" && chSaveMatch?.[1] && chSaveMatch[2]) {
+    const slug = decodeURIComponent(chSaveMatch[1]);
+    const chapterId = decodeURIComponent(chSaveMatch[2]);
+    const body = await readJsonBody<{
+      title?: string;
+      content: string;
+      expectedRev?: number;
+      source?: "manual" | "autosave" | "ai_apply";
+    }>(req);
+    const result = store.saveChapter(slug, chapterId, body);
+    sendJson(res, 200, { ...result, detail: store.getBookDetail(slug) });
+    return true;
+  }
+
+  const exportMatch = pathname.match(/^\/api\/books\/([^/]+)\/export$/);
+  if (method === "POST" && exportMatch?.[1]) {
+    const slug = decodeURIComponent(exportMatch[1]);
+    const exported = store.exportBookMarkdown(slug);
+    sendJson(res, 200, exported);
+    return true;
+  }
+
+  sendJson(res, 404, { error: `未知接口：${method} ${pathname}` });
+  return true;
+}
+
+const server = createServer(async (req, res) => {
+  if (!isHostAllowed(req.headers.host)) {
+    sendJson(res, 400, {
+      error: `Host 不在允许列表中：${req.headers.host ?? "(empty)"}`,
+    });
+    return;
+  }
+  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
+  const method = req.method ?? "GET";
+
+  try {
+    const handled = await handleApi(method, url.pathname, req, res);
+    if (!handled) {
+      serveStatic(url.pathname, res);
+    }
+  } catch (err) {
+    console.error(`[${method} ${url.pathname}]`, err);
+    sendJson(res, 500, {
+      error: (err as Error)?.message || "服务器内部错误",
+    });
+  }
+});
+
+server.listen(port, bindHost, () => {
+  console.log(`NovelOS v2 Workbench running at http://${bindHost}:${port}`);
+  console.log(`Library dir: ${store.rootDir}`);
+  if (cfg.allowHosts.length > 0) {
+    console.log(`Allowed extra hosts: ${cfg.allowHosts.join(", ")}`);
+  }
+});
+
+process.on("SIGTERM", () => {
+  store.closeAll();
+  server.close(() => process.exit(0));
+});
+process.on("SIGINT", () => {
+  store.closeAll();
+  server.close(() => process.exit(0));
+});

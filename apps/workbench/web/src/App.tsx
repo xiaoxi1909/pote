@@ -1,0 +1,1200 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  api,
+  type AppStatePayload,
+  type BookDetail,
+  type ModelRole,
+  type ProviderPresetKey,
+  type PublicModelProvider,
+  type PublicModelsConfig,
+  type SeedTriple,
+  type SparkCard,
+} from "./types";
+
+type TabKey = "spark" | "books" | "settings";
+
+const ROLE_LABELS: Record<ModelRole, string> = {
+  spark: "构思火花 / 开书策划",
+  draft: "正文执笔（后续 M2）",
+  ledger: "后台记账（后续 M3）",
+  critic: "盲读挑刺（后续 M3）",
+};
+
+const ENTITY_KIND_LABELS: Record<string, string> = {
+  character: "人物",
+  location: "地点",
+  item: "物品",
+  rule: "规则",
+  faction: "势力",
+};
+
+export function App() {
+  const [tab, setTab] = useState<TabKey>("spark");
+  const [state, setState] = useState<AppStatePayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
+
+  // Spark lab state
+  const [seeds, setSeeds] = useState<SeedTriple>({
+    role: "点击「重摇」抽取处境种子",
+    rule: "点击「重摇」抽取限制种子",
+    emotion: "点击「重摇」抽取情绪种子",
+  });
+  const [locked, setLocked] = useState<Partial<Record<keyof SeedTriple, boolean>>>({});
+  const [moodHint, setMoodHint] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [sparks, setSparks] = useState<SparkCard[]>([]);
+  const [blindMode, setBlindMode] = useState(false);
+  const [revealModels, setRevealModels] = useState(false);
+  const [mixSelection, setMixSelection] = useState<string[]>([]);
+  const [mixNote, setMixNote] = useState("");
+  const [sparkBusy, setSparkBusy] = useState(false);
+  const [launchTarget, setLaunchTarget] = useState<SparkCard | null>(null);
+  const [launchNote, setLaunchNote] = useState("");
+  const [launchBusy, setLaunchBusy] = useState(false);
+  const [rejectTarget, setRejectTarget] = useState<SparkCard | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+
+  // Books state
+  const [activeBook, setActiveBook] = useState<BookDetail | null>(null);
+  const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editContent, setEditContent] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [savingChapter, setSavingChapter] = useState(false);
+  const [newBookTitle, setNewBookTitle] = useState("");
+  const [newChapterTitle, setNewChapterTitle] = useState("");
+
+  // Settings state
+  const [draftModels, setDraftModels] = useState<PublicModelsConfig | null>(null);
+  const [tasteDraft, setTasteDraft] = useState("");
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, { ok: boolean; msg: string }>>({});
+
+  const showToast = useCallback(
+    (text: string, kind: "ok" | "error" | "info" = "info") => {
+      setToast({ kind, text });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const rollSeedTriple = useCallback(
+    async (overrideLocked?: Partial<Record<keyof SeedTriple, boolean>>, prev?: SeedTriple) => {
+      const lockFlags = overrideLocked ?? locked;
+      const lockedValues: Partial<SeedTriple> = {};
+      const base = prev ?? seeds;
+      if (lockFlags.role) lockedValues.role = base.role;
+      if (lockFlags.rule) lockedValues.rule = base.rule;
+      if (lockFlags.emotion) lockedValues.emotion = base.emotion;
+      const res = await api<{ seeds: SeedTriple }>("/api/sparks/seeds", {
+        method: "POST",
+        body: JSON.stringify({ locked: lockedValues, previous: base }),
+      });
+      setSeeds(res.seeds);
+    },
+    [locked, seeds],
+  );
+
+  const loadInitial = useCallback(async () => {
+    try {
+      const data = await api<AppStatePayload>("/api/state");
+      setState(data);
+      setDraftModels(data.models);
+      setTasteDraft(data.taste);
+      setSparks(data.recentSparks);
+      const seedRes = await api<{ seeds: SeedTriple }>("/api/sparks/seeds", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setSeeds(seedRes.seeds);
+      if (data.books.length > 0 && data.books[0]) {
+        const bookRes = await api<{ detail: BookDetail }>(
+          `/api/books/${encodeURIComponent(data.books[0].slug)}`,
+        );
+        setActiveBook(bookRes.detail);
+        const firstCh = bookRes.detail.chapters[0];
+        if (firstCh) {
+          setActiveChapterId(firstCh.id);
+          setEditTitle(firstCh.title);
+          setEditContent(firstCh.content);
+        }
+      }
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    void loadInitial();
+  }, [loadInitial]);
+
+  const configuredProviders = useMemo(
+    () => (state?.models.providers ?? []).filter((p) => p.enabled && p.hasKey && p.model),
+    [state],
+  );
+
+  const hasReadyModel = configuredProviders.length > 0;
+  const activeRaceCount = useMemo(
+    () =>
+      configuredProviders.filter((p) =>
+        (state?.models.raceProviderIds ?? []).includes(p.id),
+      ).length,
+    [configuredProviders, state],
+  );
+
+  const activeChapter = useMemo(
+    () => activeBook?.chapters.find((c) => c.id === activeChapterId) ?? null,
+    [activeBook, activeChapterId],
+  );
+
+  const selectBook = async (slug: string) => {
+    try {
+      const res = await api<{ detail: BookDetail }>(`/api/books/${encodeURIComponent(slug)}`);
+      setActiveBook(res.detail);
+      const firstCh = res.detail.chapters[0];
+      setActiveChapterId(firstCh?.id ?? null);
+      setEditTitle(firstCh?.title ?? "");
+      setEditContent(firstCh?.content ?? "");
+      setDirty(false);
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    }
+  };
+
+  const selectChapter = (chapterId: string) => {
+    const ch = activeBook?.chapters.find((c) => c.id === chapterId);
+    if (!ch) return;
+    setActiveChapterId(ch.id);
+    setEditTitle(ch.title);
+    setEditContent(ch.content);
+    setDirty(false);
+  };
+
+  const handleSaveChapter = useCallback(async () => {
+    if (!activeBook || !activeChapter) return;
+    setSavingChapter(true);
+    try {
+      const res = await api<{
+        detail: BookDetail;
+        needsReviewCount: number;
+      }>(
+        `/api/books/${encodeURIComponent(activeBook.book.slug)}/chapters/${encodeURIComponent(activeChapter.id)}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            title: editTitle,
+            content: editContent,
+            expectedRev: activeChapter.rev,
+            source: "manual",
+          }),
+        },
+      );
+      setActiveBook(res.detail);
+      setDirty(false);
+      showToast(
+        res.needsReviewCount > 0
+          ? `已落盘保存 · 有 ${res.needsReviewCount} 条旧引文需复核`
+          : `已原子落盘为本地 Markdown（v${activeChapter.rev + 1}）`,
+        "ok",
+      );
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setSavingChapter(false);
+    }
+  }, [activeBook, activeChapter, editTitle, editContent, showToast]);
+
+  // Ctrl+S / Cmd+S shortcut in Books tab
+  useEffect(() => {
+    if (tab !== "books") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void handleSaveChapter();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [tab, handleSaveChapter]);
+
+  // Spark actions
+  const handleGenerateSparks = async () => {
+    if (!hasReadyModel) {
+      showToast("请先去「多模型与品味」填入 API Key（如 DeepSeek V4.1 Flash）", "error");
+      setTab("settings");
+      return;
+    }
+    setSparkBusy(true);
+    setRevealModels(activeRaceCount < 2);
+    try {
+      const res = await api<{
+        cards: SparkCard[];
+        blindMode: boolean;
+        errors: Array<{ error: string }>;
+      }>("/api/sparks/generate", {
+        method: "POST",
+        body: JSON.stringify({
+          seeds,
+          moodHint,
+          feedback,
+          blindRace: activeRaceCount >= 2,
+        }),
+      });
+      setSparks((prev) => [...res.cards, ...prev.slice(0, 16)]);
+      setBlindMode(res.blindMode);
+      setMixSelection([]);
+      setFeedback("");
+      if (res.errors.length > 0) {
+        showToast(`生成 ${res.cards.length} 张火花卡（部分模型失败：${res.errors[0]?.error}）`, "info");
+      } else {
+        showToast(
+          res.blindMode
+            ? `盲选赛马完成！已混合打乱 ${res.cards.length} 张火花卡`
+            : `已生成 ${res.cards.length} 张反套路火花卡`,
+          "ok",
+        );
+      }
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setSparkBusy(false);
+    }
+  };
+
+  const toggleMix = (cardId: string) => {
+    setMixSelection((prev) => {
+      if (prev.includes(cardId)) return prev.filter((id) => id !== cardId);
+      if (prev.length >= 2) return [prev[1]!, cardId];
+      return [...prev, cardId];
+    });
+  };
+
+  const handleMixSparks = async () => {
+    if (mixSelection.length !== 2) return;
+    const cardA = sparks.find((c) => c.id === mixSelection[0]);
+    const cardB = sparks.find((c) => c.id === mixSelection[1]);
+    if (!cardA || !cardB) return;
+    setSparkBusy(true);
+    try {
+      const res = await api<{ cards: SparkCard[] }>("/api/sparks/mix", {
+        method: "POST",
+        body: JSON.stringify({ cardA, cardB, note: mixNote }),
+      });
+      setSparks((prev) => [...res.cards, ...prev]);
+      setMixSelection([]);
+      setMixNote("");
+      showToast(`已混搭生成 ${res.cards.length} 张新火花卡`, "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setSparkBusy(false);
+    }
+  };
+
+  const handleConfirmReject = async () => {
+    if (!rejectTarget) return;
+    try {
+      const res = await api<{ taste: string }>("/api/sparks/reject", {
+        method: "POST",
+        body: JSON.stringify({ card: rejectTarget, reason: rejectReason }),
+      });
+      setSparks((prev) =>
+        prev.map((c) =>
+          c.id === rejectTarget.id ? { ...c, status: "rejected", rejectNote: rejectReason } : c,
+        ),
+      );
+      setTasteDraft(res.taste);
+      setState((prev) => (prev ? { ...prev, taste: res.taste } : prev));
+      setRejectTarget(null);
+      setRejectReason("");
+      showToast("已记入 taste.md，下次不会再犯同款套路", "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    }
+  };
+
+  const handleConfirmLaunch = async () => {
+    if (!launchTarget) return;
+    setLaunchBusy(true);
+    try {
+      const res = await api<{
+        detail: BookDetail;
+        books: AppStatePayload["books"];
+        taste: string;
+      }>("/api/sparks/launch", {
+        method: "POST",
+        body: JSON.stringify({ spark: launchTarget, directorNote: launchNote }),
+      });
+      setState((prev) => (prev ? { ...prev, books: res.books, taste: res.taste } : prev));
+      setTasteDraft(res.taste);
+      setActiveBook(res.detail);
+      const firstCh = res.detail.chapters[0];
+      setActiveChapterId(firstCh?.id ?? null);
+      setEditTitle(firstCh?.title ?? "");
+      setEditContent(firstCh?.content ?? "");
+      setDirty(false);
+      setLaunchTarget(null);
+      setLaunchNote("");
+      setTab("books");
+      showToast(`《${res.detail.book.title}》开书包已就绪，已自动保存第一章！`, "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setLaunchBusy(false);
+    }
+  };
+
+  // Manual create book / chapter / export
+  const handleCreateBook = async () => {
+    const title = newBookTitle.trim();
+    if (!title) return;
+    try {
+      const res = await api<{
+        detail: BookDetail;
+        books: AppStatePayload["books"];
+      }>("/api/books", {
+        method: "POST",
+        body: JSON.stringify({ title }),
+      });
+      setState((prev) => (prev ? { ...prev, books: res.books } : prev));
+      setActiveBook(res.detail);
+      const firstCh = res.detail.chapters[0];
+      setActiveChapterId(firstCh?.id ?? null);
+      setEditTitle(firstCh?.title ?? "");
+      setEditContent(firstCh?.content ?? "");
+      setNewBookTitle("");
+      showToast(`已创建《${title}》`, "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    }
+  };
+
+  const handleCreateChapter = async () => {
+    if (!activeBook) return;
+    const title = newChapterTitle.trim() || `第${activeBook.chapters.length + 1}章`;
+    try {
+      const res = await api<{ detail: BookDetail; chapter: { id: string; title: string; content: string } }>(
+        `/api/books/${encodeURIComponent(activeBook.book.slug)}/chapters`,
+        {
+          method: "POST",
+          body: JSON.stringify({ title }),
+        },
+      );
+      setActiveBook(res.detail);
+      setActiveChapterId(res.chapter.id);
+      setEditTitle(res.chapter.title);
+      setEditContent(res.chapter.content);
+      setNewChapterTitle("");
+      setDirty(false);
+      showToast(`已新建「${title}」`, "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    }
+  };
+
+  const handleExportBook = async () => {
+    if (!activeBook) return;
+    try {
+      const res = await api<{ path: string }>(
+        `/api/books/${encodeURIComponent(activeBook.book.slug)}/export`,
+        { method: "POST" },
+      );
+      showToast(`已导出整书 Markdown：${res.path}`, "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    }
+  };
+
+  // Settings actions
+  const updateProvider = (id: string, patch: Partial<PublicModelProvider>) => {
+    setDraftModels((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        providers: prev.providers.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+      };
+    });
+  };
+
+  const addProvider = (presetKey: ProviderPresetKey) => {
+    if (!state || !draftModels) return;
+    const preset = state.presets[presetKey];
+    const id = `${presetKey}-${Date.now()}`;
+    setDraftModels({
+      ...draftModels,
+      providers: [
+        ...draftModels.providers,
+        {
+          id,
+          name: `${preset.label}`,
+          preset: presetKey,
+          baseUrl: preset.baseUrl,
+          model: preset.defaultModel,
+          temperature: 0.9,
+          enabled: true,
+          hasKey: presetKey === "ollama",
+          keyPreview: "",
+          apiKeyDraft: "",
+        },
+      ],
+    });
+  };
+
+  const removeProvider = (id: string) => {
+    setDraftModels((prev) => {
+      if (!prev || prev.providers.length <= 1) return prev;
+      return {
+        ...prev,
+        providers: prev.providers.filter((p) => p.id !== id),
+        raceProviderIds: prev.raceProviderIds.filter((rid) => rid !== id),
+      };
+    });
+  };
+
+  const handleSaveModels = async () => {
+    if (!draftModels) return;
+    try {
+      const res = await api<{ models: PublicModelsConfig }>("/api/models", {
+        method: "PUT",
+        body: JSON.stringify({
+          providers: draftModels.providers.map((p) => ({
+            id: p.id,
+            name: p.name,
+            preset: p.preset,
+            baseUrl: p.baseUrl,
+            model: p.model,
+            temperature: p.temperature ?? 0.9,
+            enabled: p.enabled,
+            ...(p.apiKeyDraft?.trim() ? { apiKey: p.apiKeyDraft.trim() } : {}),
+          })),
+          roles: draftModels.roles,
+          raceProviderIds: draftModels.raceProviderIds,
+        }),
+      });
+      setState((prev) => (prev ? { ...prev, models: res.models } : prev));
+      setDraftModels(res.models);
+      showToast("多模型配置已保存（API Key 仅存本机，权限 0600）", "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    }
+  };
+
+  const handleTestProvider = async (provider: PublicModelProvider) => {
+    setTestingId(provider.id);
+    setTestResults((prev) => ({ ...prev, [provider.id]: { ok: true, msg: "正在测试…" } }));
+    try {
+      const res = await api<{ latencyMs: number; model: string; reply: string }>(
+        "/api/models/test",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            providerId: provider.id,
+            draft: {
+              name: provider.name,
+              preset: provider.preset,
+              baseUrl: provider.baseUrl,
+              model: provider.model,
+              apiKey: provider.apiKeyDraft ?? "",
+              temperature: 0,
+            },
+          }),
+        },
+      );
+      setTestResults((prev) => ({
+        ...prev,
+        [provider.id]: { ok: true, msg: `✓ 连通成功 · ${res.latencyMs}ms · ${res.model}` },
+      }));
+    } catch (err) {
+      setTestResults((prev) => ({
+        ...prev,
+        [provider.id]: { ok: false, msg: `✗ ${(err as Error).message}` },
+      }));
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const handleSaveTaste = async () => {
+    try {
+      const res = await api<{ taste: string }>("/api/taste", {
+        method: "PUT",
+        body: JSON.stringify({ content: tasteDraft }),
+      });
+      setState((prev) => (prev ? { ...prev, taste: res.taste } : prev));
+      showToast("taste.md 已保存", "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="app-shell">
+        <div className="page" style={{ textAlign: "center", paddingTop: 120, color: "var(--ink-soft)" }}>
+          正在打开墨枢导演台…
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark">墨枢 NovelOS</span>
+          <span className="brand-sub">个人 AI 网文导演台 · v2</span>
+        </div>
+
+        <nav className="nav-tabs" aria-label="主导航">
+          <button
+            className={`nav-tab ${tab === "spark" ? "active" : ""}`}
+            onClick={() => setTab("spark")}
+          >
+            灵感发散台
+          </button>
+          <button
+            className={`nav-tab ${tab === "books" ? "active" : ""}`}
+            onClick={() => setTab("books")}
+          >
+            我的书库 {state?.books.length ? `(${state.books.length})` : ""}
+          </button>
+          <button
+            className={`nav-tab ${tab === "settings" ? "active" : ""}`}
+            onClick={() => setTab("settings")}
+          >
+            多模型与品味
+          </button>
+        </nav>
+
+        <button
+          className={`status-pill ${hasReadyModel ? "ok" : "warn"}`}
+          onClick={() => setTab("settings")}
+        >
+          <span className="dot" />
+          {hasReadyModel
+            ? `已就绪 ${configuredProviders.length} 家模型${activeRaceCount >= 2 ? " · 盲选赛马" : ""}`
+            : "点击配置 API Key"}
+        </button>
+      </header>
+
+      <main className="page">
+        {/* ==================== TAB 1: SPARK LAB ==================== */}
+        {tab === "spark" && (
+          <>
+            <div className="hero-intro">
+              <h1>脑子一片空白？让三枚怪种子替你撞出故事</h1>
+              <p>
+                不用自己硬憋脑洞。锁定你顺眼的种子，让模型在窄巷里撞出反套路火花——你只负责挑、混搭、吐槽。
+              </p>
+            </div>
+
+            <section className="seed-panel">
+              <div className="seed-grid">
+                {(
+                  [
+                    ["role", "① 处境 / 职业种子"],
+                    ["rule", "② 限制 / 荒诞规则"],
+                    ["emotion", "③ 情绪 / 破局方式"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <div key={key} className={`seed-card ${locked[key] ? "locked" : ""}`}>
+                    <div className="seed-label-row">
+                      <span>{label}</span>
+                      <button
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => setLocked((prev) => ({ ...prev, [key]: !prev[key] }))}
+                      >
+                        {locked[key] ? "已锁定" : "锁定"}
+                      </button>
+                    </div>
+                    <div className="seed-text">{seeds[key]}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="control-row">
+                <input
+                  className="input grow"
+                  placeholder="可选：一句口味提示（如：偏悬疑暗黑、别太苦大仇深、现代都市）"
+                  value={moodHint}
+                  onChange={(e) => setMoodHint(e.target.value)}
+                />
+                <input
+                  className="input grow"
+                  placeholder="可选：上轮哪里不行（如：反派太蠢、机制太像系统）"
+                  value={feedback}
+                  onChange={(e) => setFeedback(e.target.value)}
+                />
+                <button className="btn" onClick={() => void rollSeedTriple()}>
+                  重摇未锁定种子
+                </button>
+                <button
+                  className="btn btn-primary"
+                  disabled={sparkBusy}
+                  onClick={() => void handleGenerateSparks()}
+                >
+                  {sparkBusy
+                    ? "正在碰撞生成…"
+                    : activeRaceCount >= 2
+                      ? `盲选赛马（${activeRaceCount} 家并行）`
+                      : "摇 4 张反套路火花卡"}
+                </button>
+              </div>
+            </section>
+
+            {mixSelection.length > 0 && (
+              <div className="mix-bar">
+                <span>
+                  已选 <strong>{mixSelection.length}/2</strong> 张准备混搭
+                  {mixSelection.length === 1 ? "（再挑 1 张）" : ""}
+                </span>
+                {mixSelection.length === 2 && (
+                  <div className="control-row" style={{ flex: 1, justifyContent: "flex-end" }}>
+                    <input
+                      className="input"
+                      style={{ minWidth: 220 }}
+                      placeholder="混搭方向（如：用A的职业+B的规则）"
+                      value={mixNote}
+                      onChange={(e) => setMixNote(e.target.value)}
+                    />
+                    <button
+                      className="btn btn-primary btn-sm"
+                      disabled={sparkBusy}
+                      onClick={() => void handleMixSparks()}
+                    >
+                      开始混搭
+                    </button>
+                  </div>
+                )}
+                <button className="btn btn-sm btn-ghost" onClick={() => setMixSelection([])}>
+                  清空
+                </button>
+              </div>
+            )}
+
+            {blindMode && sparks.length > 0 && (
+              <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 14 }}>
+                <span style={{ fontSize: 13, color: "var(--ink-soft)" }}>
+                  当前处于盲选模式：模型名已隐藏，避免品牌滤镜影响判断。
+                </span>
+                <button className="btn btn-sm" onClick={() => setRevealModels((v) => !v)}>
+                  {revealModels ? "重新隐藏模型名" : "揭晓模型来源"}
+                </button>
+              </div>
+            )}
+
+            {sparks.length === 0 ? (
+              <div className="empty-state">
+                <p style={{ fontSize: 16, marginBottom: 8 }}>还没有生成的火花卡</p>
+                <p style={{ fontSize: 13, marginBottom: 16 }}>
+                  {hasReadyModel
+                    ? "上方已经随机抽好了 3 枚怪种子，直接点击「摇 4 张反套路火花卡」就能开摇。"
+                    : "先花 30 秒在「多模型与品味」里填入 DeepSeek V4.1 Flash 的 API Key，就可以开摇。"}
+                </p>
+                {!hasReadyModel && (
+                  <button className="btn btn-primary" onClick={() => setTab("settings")}>
+                    去填 DeepSeek API Key →
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="spark-grid">
+                {sparks.map((card) => {
+                  const isMixed = mixSelection.includes(card.id);
+                  return (
+                    <article
+                      key={card.id}
+                      className={`spark-card ${isMixed ? "selected" : ""} ${card.status === "rejected" ? "rejected" : ""}`}
+                    >
+                      <div className="spark-head">
+                        <div>
+                          <div className="control-row" style={{ gap: 6 }}>
+                            <span className="badge accent">{card.blindLabel}</span>
+                            {card.tags.map((t) => (
+                              <span key={t} className="badge">{t}</span>
+                            ))}
+                            {(revealModels || !blindMode) && (
+                              <span className="badge sage">{card.providerName}</span>
+                            )}
+                            {card.status === "liked" && <span className="badge sage">已立项</span>}
+                            {card.status === "rejected" && <span className="badge amber">已毙掉</span>}
+                          </div>
+                          <h2 className="spark-title">《{card.title}》</h2>
+                        </div>
+                      </div>
+
+                      <p className="spark-hook">{card.hook}</p>
+                      <div className="spark-opening">{card.opening200}</div>
+
+                      <div className="spark-meta">
+                        <div><strong>第 3 章爽点：</strong>{card.ch3Payoff}</div>
+                        <div><strong>代价与限制：</strong>{card.costAndLimit}</div>
+                        <div><strong>50 章死因预警：</strong>{card.ch50DeathTrap}</div>
+                      </div>
+
+                      <div className="spark-actions">
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={() => {
+                            setLaunchTarget(card);
+                            setLaunchNote("");
+                          }}
+                        >
+                          就写它 → 一键开书
+                        </button>
+                        <button
+                          className={`btn btn-sm ${isMixed ? "btn-sage" : ""}`}
+                          onClick={() => toggleMix(card.id)}
+                        >
+                          {isMixed ? "已选混搭" : "加入混搭"}
+                        </button>
+                        <button
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => {
+                            setRejectTarget(card);
+                            setRejectReason("");
+                          }}
+                        >
+                          太俗了 / 吐槽
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ==================== TAB 2: BOOKS ==================== */}
+        {tab === "books" && (
+          <div className="books-layout">
+            <aside className="panel">
+              <h3>作品与章节</h3>
+              <div className="control-row" style={{ marginBottom: 12 }}>
+                <input
+                  className="input"
+                  style={{ width: "100%", fontSize: 13 }}
+                  placeholder="快速新建书名…"
+                  value={newBookTitle}
+                  onChange={(e) => setNewBookTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleCreateBook();
+                  }}
+                />
+                <button className="btn btn-sm" style={{ width: "100%" }} onClick={() => void handleCreateBook()}>
+                  ＋ 新建空白书
+                </button>
+              </div>
+
+              {(state?.books ?? []).map((b) => (
+                <button
+                  key={b.slug}
+                  className={`list-item ${activeBook?.book.slug === b.slug ? "active" : ""}`}
+                  onClick={() => void selectBook(b.slug)}
+                >
+                  <span className="list-item-title">《{b.title}》</span>
+                  <span className="list-item-sub">
+                    {b.chapterCount} 章 · {b.totalWords} 字
+                  </span>
+                </button>
+              ))}
+
+              {activeBook && (
+                <>
+                  <h3 style={{ marginTop: 18 }}>目录</h3>
+                  {activeBook.chapters.map((ch) => (
+                    <button
+                      key={ch.id}
+                      className={`list-item ${ch.id === activeChapterId ? "active" : ""}`}
+                      onClick={() => selectChapter(ch.id)}
+                    >
+                      <span className="list-item-title">
+                        第{ch.chapter_no}章 {ch.title}
+                      </span>
+                      <span className="list-item-sub">
+                        {ch.word_count} 字 · v{ch.rev}
+                      </span>
+                    </button>
+                  ))}
+                  <div className="control-row" style={{ marginTop: 10 }}>
+                    <input
+                      className="input"
+                      style={{ width: "100%", fontSize: 13 }}
+                      placeholder="新章标题…"
+                      value={newChapterTitle}
+                      onChange={(e) => setNewChapterTitle(e.target.value)}
+                    />
+                    <button className="btn btn-sm" style={{ width: "100%" }} onClick={() => void handleCreateChapter()}>
+                      ＋ 新建章节
+                    </button>
+                    <button className="btn btn-sm btn-ghost" style={{ width: "100%" }} onClick={() => void handleExportBook()}>
+                      导出整书 Markdown
+                    </button>
+                  </div>
+                </>
+              )}
+            </aside>
+
+            <section className="panel">
+              {!activeBook || !activeChapter ? (
+                <div className="empty-state">
+                  <p>还没有打开的章节</p>
+                  <button className="btn btn-primary" onClick={() => setTab("spark")}>
+                    去灵感发散台一键开书
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="editor-header">
+                    <input
+                      className="editor-title-input"
+                      value={editTitle}
+                      onChange={(e) => {
+                        setEditTitle(e.target.value);
+                        setDirty(true);
+                      }}
+                    />
+                    <span className={`badge ${dirty ? "amber" : "sage"}`}>
+                      {dirty ? "未保存" : `已落盘 v${activeChapter.rev}`}
+                    </span>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      disabled={savingChapter}
+                      onClick={() => void handleSaveChapter()}
+                    >
+                      {savingChapter ? "保存中…" : "保存 (Ctrl+S)"}
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--ink-faint)", marginBottom: 12 }}>
+                    磁盘副本：{activeChapter.md_path || "保存后生成"} · {editContent.replace(/\s+/g, "").length} 字
+                  </div>
+                  <textarea
+                    className="editor-textarea"
+                    placeholder="正文从这里开始……每按一次 Ctrl+S 都会原子落盘成你本机干净的 Markdown 文件。"
+                    value={editContent}
+                    onChange={(e) => {
+                      setEditContent(e.target.value);
+                      setDirty(true);
+                    }}
+                  />
+                </>
+              )}
+            </section>
+
+            <aside className="panel">
+              <h3>故事记忆卡（自动整理）</h3>
+              {!activeBook ? (
+                <p style={{ fontSize: 13, color: "var(--ink-faint)" }}>选择一本书后查看设定与章纲。</p>
+              ) : (
+                <>
+                  {activeBook.contract && (
+                    <div className="mem-section">
+                      <div className="mem-card">
+                        <strong>核心脑洞</strong>
+                        {activeBook.contract.hook}
+                      </div>
+                      <div className="mem-card">
+                        <strong>主角欲望 / 缺陷</strong>
+                        {activeBook.contract.protagonist_desire} / {activeBook.contract.protagonist_flaw}
+                      </div>
+                      <div className="mem-card">
+                        <strong>首位对手</strong>
+                        {activeBook.contract.antagonist}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeBook.plans.length > 0 && (
+                    <div className="mem-section">
+                      <h3>前 3 章章纲（规划态）</h3>
+                      {activeBook.plans.map((pl) => (
+                        <div key={pl.id} className="mem-card">
+                          <strong>第{pl.chapter_no ?? "?"}章 {pl.title}</strong>
+                          <div>目标：{pl.goal}</div>
+                          <div>转折：{pl.turn}</div>
+                          <div>钩子：{pl.hook}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {activeBook.entities.length > 0 && (
+                    <div className="mem-section">
+                      <h3>人物 / 规则 / 地点</h3>
+                      {activeBook.entities.map((ent) => (
+                        <div key={ent.id} className="mem-card">
+                          <strong>
+                            {ent.name}{" "}
+                            <span className="badge">{ENTITY_KIND_LABELS[ent.kind] ?? ent.kind}</span>{" "}
+                            {ent.canon_level === "fog" && <span className="badge amber">留白</span>}
+                            {ent.canon_level === "hard" && <span className="badge accent">铁律</span>}
+                          </strong>
+                          <div>{ent.public_brief}</div>
+                          {ent.scope !== "global" && (
+                            <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>作用域：{ent.scope}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {activeBook.promises.length > 0 && (
+                    <div className="mem-section">
+                      <h3>期待与暗线伏笔</h3>
+                      {activeBook.promises.map((pr) => (
+                        <div key={pr.id} className="mem-card">
+                          <strong>
+                            {pr.title}{" "}
+                            <span className={`badge ${pr.kind === "foreshadow" ? "amber" : "sage"}`}>
+                              {pr.kind === "foreshadow" ? "暗线伏笔" : `期待 ${pr.heat}/5`}
+                            </span>
+                            {pr.clue_quote_status === "needs_review" && (
+                              <span className="badge accent">引文待复核</span>
+                            )}
+                          </strong>
+                          <div>{pr.detail || pr.target_hint}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </aside>
+          </div>
+        )}
+
+        {/* ==================== TAB 3: SETTINGS ==================== */}
+        {tab === "settings" && draftModels && state && (
+          <div className="settings-grid">
+            <section className="panel">
+              <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+                <h3 style={{ margin: 0 }}>多家模型 API 配置（OpenAI 兼容）</h3>
+                <button className="btn btn-primary btn-sm" onClick={() => void handleSaveModels()}>
+                  保存全部配置
+                </button>
+              </div>
+              <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
+                API Key 仅保存在本机 <code>{state.libraryDir}/models.json</code>（0600 权限），留空保存不会覆盖已填密钥。
+              </p>
+
+              {draftModels.providers.map((p) => {
+                const tr = testResults[p.id];
+                const isRaced = draftModels.raceProviderIds.includes(p.id);
+                return (
+                  <div key={p.id} className="provider-card">
+                    <div className="control-row" style={{ justifyContent: "space-between" }}>
+                      <strong>{p.name}</strong>
+                      <div className="control-row" style={{ gap: 6 }}>
+                        <label style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            checked={isRaced}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...draftModels.raceProviderIds, p.id]
+                                : draftModels.raceProviderIds.filter((id) => id !== p.id);
+                              setDraftModels({ ...draftModels, raceProviderIds: next });
+                            }}
+                          />
+                          参与盲选赛马
+                        </label>
+                        <label style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            checked={p.enabled}
+                            onChange={(e) => updateProvider(p.id, { enabled: e.target.checked })}
+                          />
+                          启用
+                        </label>
+                        {draftModels.providers.length > 1 && (
+                          <button className="btn btn-sm btn-ghost" onClick={() => removeProvider(p.id)}>
+                            删除
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="field-grid">
+                      <div className="field">
+                        <label>显示名称</label>
+                        <input
+                          className="input"
+                          value={p.name}
+                          onChange={(e) => updateProvider(p.id, { name: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>模型 ID（可按你的平台实际名称修改）</label>
+                        <input
+                          className="input"
+                          placeholder="如 deepseek-v4.1-flash / deepseek-chat"
+                          value={p.model}
+                          onChange={(e) => updateProvider(p.id, { model: e.target.value })}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="field-grid">
+                      <div className="field">
+                        <label>Base URL</label>
+                        <input
+                          className="input"
+                          value={p.baseUrl}
+                          onChange={(e) => updateProvider(p.id, { baseUrl: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>
+                          API Key {p.hasKey && p.keyPreview ? `（已保存：${p.keyPreview}）` : ""}
+                        </label>
+                        <input
+                          className="input"
+                          type="password"
+                          placeholder={p.preset === "ollama" ? "本地 Ollama 可留空" : p.hasKey ? "留空保持原 Key" : "sk-..."}
+                          value={p.apiKeyDraft ?? ""}
+                          onChange={(e) => updateProvider(p.id, { apiKeyDraft: e.target.value })}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="control-row" style={{ justifyContent: "space-between" }}>
+                      <button
+                        className="btn btn-sm"
+                        disabled={testingId === p.id}
+                        onClick={() => void handleTestProvider(p)}
+                      >
+                        {testingId === p.id ? "测试中…" : "测试连通性"}
+                      </button>
+                      {tr && (
+                        <span style={{ fontSize: 12, color: tr.ok ? "var(--sage)" : "#9c2b23" }}>
+                          {tr.msg}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="control-row" style={{ marginBottom: 20 }}>
+                <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>添加模型：</span>
+                {(Object.keys(state.presets) as ProviderPresetKey[]).map((key) => (
+                  <button key={key} className="btn btn-sm" onClick={() => addProvider(key)}>
+                    ＋ {state.presets[key].label}
+                  </button>
+                ))}
+              </div>
+
+              <h3>任务槽位分配</h3>
+              <div className="field-grid">
+                {(Object.keys(ROLE_LABELS) as ModelRole[]).map((role) => (
+                  <div key={role} className="field">
+                    <label>{ROLE_LABELS[role]}</label>
+                    <select
+                      className="select"
+                      value={draftModels.roles[role] ?? ""}
+                      onChange={(e) =>
+                        setDraftModels({
+                          ...draftModels,
+                          roles: { ...draftModels.roles, [role]: e.target.value || null },
+                        })
+                      }
+                    >
+                      {draftModels.providers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.model || "未填"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="panel">
+              <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+                <h3 style={{ margin: 0 }}>我的品味记忆（taste.md）</h3>
+                <button className="btn btn-primary btn-sm" onClick={() => void handleSaveTaste()}>
+                  保存品味
+                </button>
+              </div>
+              <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
+                每次点击「太俗了」「一键开书」都会自动沉淀到这里，并注入后续所有构思请求。
+              </p>
+              <textarea
+                className="textarea"
+                style={{ width: "100%", minHeight: 420, fontSize: 13.5, lineHeight: 1.7 }}
+                value={tasteDraft}
+                onChange={(e) => setTasteDraft(e.target.value)}
+              />
+            </section>
+          </div>
+        )}
+      </main>
+
+      {/* Launch Book Modal */}
+      {launchTarget && (
+        <div className="modal-backdrop" onClick={() => !launchBusy && setLaunchTarget(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>一键开书：《{launchTarget.title}》</h2>
+            <p style={{ fontSize: 13.5, color: "var(--ink-soft)", marginTop: 0 }}>
+              AI 会一次性为你起草：核心设定卡、4–6 个最小世界/人物卡（含留白悬念）、前 3 章章纲、以及第一章 400 字开篇正文——全部落地到本机 SQLite 和 Markdown 文件。
+            </p>
+            <textarea
+              className="textarea"
+              style={{ width: "100%", minHeight: 90, marginBottom: 14 }}
+              placeholder="可选：给开书策划一句修改意见（如：把背景改现代都市 / 主角更腹黑一点 / 别写宗门大比）"
+              value={launchNote}
+              onChange={(e) => setLaunchNote(e.target.value)}
+            />
+            <div className="control-row" style={{ justifyContent: "flex-end" }}>
+              <button className="btn" disabled={launchBusy} onClick={() => setLaunchTarget(null)}>
+                取消
+              </button>
+              <button className="btn btn-primary" disabled={launchBusy} onClick={() => void handleConfirmLaunch()}>
+                {launchBusy ? "正在组装开书包（约 15–30s）…" : "确认开书"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reject & Taste Feedback Modal */}
+      {rejectTarget && (
+        <div className="modal-backdrop" onClick={() => setRejectTarget(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>毙掉《{rejectTarget.title}》</h2>
+            <p style={{ fontSize: 13.5, color: "var(--ink-soft)", marginTop: 0 }}>
+              写一句吐槽（可空），它会自动记进 <code>taste.md</code>，让下次生成更懂你。
+            </p>
+            <input
+              className="input"
+              style={{ width: "100%", marginBottom: 14 }}
+              placeholder="例如：太像系统爽文 / 开头没冲突 / 主角动机太假"
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+            />
+            <div className="control-row" style={{ justifyContent: "flex-end" }}>
+              <button className="btn" onClick={() => setRejectTarget(null)}>
+                算了
+              </button>
+              <button className="btn btn-primary" onClick={() => void handleConfirmReject()}>
+                记入品味并毙掉
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && <div className={`toast-bar ${toast.kind}`}>{toast.text}</div>}
+    </div>
+  );
+}

@@ -1,0 +1,28 @@
+{
+  "name": "novelos",
+  "version": "0.1.0-m0",
+  "private": true,
+  "type": "module",
+  "description": "NovelOS (墨枢) v2 — local-first AI web novel serialization workbench with a deterministic story ledger",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "adapters/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@novelos/core && npm run build --workspace=@novelos/workbench",
+    "typecheck": "npm run typecheck --workspace=@novelos/core && npm run typecheck --workspace=@novelos/workbench",
+    "start": "npm run start --workspace=@novelos/workbench",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check-budget": "node scripts/check-budget.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

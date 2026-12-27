@@ -1,0 +1,159 @@
+export type ModelRole = "spark" | "draft" | "ledger" | "critic";
+export type ProviderPresetKey = "deepseek" | "qwen" | "openai" | "ollama" | "custom";
+
+export interface PublicModelProvider {
+  id: string;
+  name: string;
+  preset: ProviderPresetKey;
+  baseUrl: string;
+  model: string;
+  temperature?: number;
+  enabled: boolean;
+  hasKey: boolean;
+  keyPreview: string;
+  /** Transient draft field kept only in browser memory before save */
+  apiKeyDraft?: string;
+}
+
+export interface PublicModelsConfig {
+  providers: PublicModelProvider[];
+  roles: Record<ModelRole, string | null>;
+  raceProviderIds: string[];
+}
+
+export interface PresetInfo {
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  note: string;
+}
+
+export interface SeedTriple {
+  role: string;
+  rule: string;
+  emotion: string;
+}
+
+export interface SparkCard {
+  id: string;
+  title: string;
+  hook: string;
+  opening200: string;
+  ch3Payoff: string;
+  costAndLimit: string;
+  ch50DeathTrap: string;
+  tags: string[];
+  blindLabel: string;
+  providerId: string;
+  providerName: string;
+  modelName: string;
+  seeds: SeedTriple;
+  createdAt: string;
+  raceId: string;
+  status: "active" | "liked" | "rejected";
+  rejectNote?: string;
+}
+
+export interface BookSummary {
+  id: string;
+  title: string;
+  slug: string;
+  genre: string;
+  style_notes: string;
+  chapterCount: number;
+  totalWords: number;
+  pendingCandidates: number;
+  updated_at: string;
+}
+
+export interface ChapterRow {
+  id: string;
+  chapter_no: number;
+  title: string;
+  content: string;
+  word_count: number;
+  md_path: string;
+  rev: number;
+  updated_at: string;
+}
+
+export interface BookDetail {
+  book: {
+    id: string;
+    title: string;
+    slug: string;
+    genre: string;
+    style_notes: string;
+  };
+  contract: {
+    hook: string;
+    reader_promise: string;
+    immediate_payoff: string;
+    protagonist_desire: string;
+    protagonist_flaw: string;
+    antagonist: string;
+    core_rules_json: string;
+    arc_change: string;
+    taboos_json: string;
+  } | null;
+  chapters: ChapterRow[];
+  plans: Array<{
+    id: string;
+    chapter_no: number | null;
+    title: string;
+    goal: string;
+    conflict: string;
+    turn: string;
+    hook: string;
+    beats_json: string;
+    status: string;
+  }>;
+  entities: Array<{
+    id: string;
+    kind: string;
+    name: string;
+    scope: string;
+    canon_level: string;
+    public_brief: string;
+    secret_note: string;
+    acting_hint: string;
+  }>;
+  promises: Array<{
+    id: string;
+    kind: "promise" | "foreshadow";
+    visibility: "reader" | "author_only";
+    title: string;
+    detail: string;
+    heat: number;
+    state: string;
+    target_hint: string;
+    clue_quote_status: string;
+  }>;
+}
+
+export interface AppStatePayload {
+  libraryDir: string;
+  models: PublicModelsConfig;
+  presets: Record<ProviderPresetKey, PresetInfo>;
+  taste: string;
+  books: BookSummary[];
+  recentSparks: SparkCard[];
+}
+
+export async function api<T>(
+  url: string,
+  options?: RequestInit,
+): Promise<T> {
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(options?.headers ?? {}),
+    },
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) {
+    throw new Error(data.error || `请求失败 (${res.status})`);
+  }
+  return data;
+}
