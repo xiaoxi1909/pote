@@ -214,7 +214,7 @@ export async function browserTestProvider(
       { role: "system", content: "你是一个连通性测试助手，只回答「连接成功」。" },
       { role: "user", content: "ping" },
     ],
-    { temperature: 0, maxTokens: 32 },
+    { temperature: 0, maxTokens: 512 },
   );
   return { latencyMs: res.latencyMs, model: res.model, reply: res.text.slice(0, 80) };
 }
@@ -296,7 +296,7 @@ export async function browserGenerateSparks(
     providers.map(({ provider, apiKey }) =>
       browserStructured(provider, apiKey, ANTI_CLICHE_RULES, userPrompt, validateSparks, {
         temperature: provider.temperature ?? 0.95,
-        maxTokens: 2800,
+        maxTokens: 8192,
       }).then((res) => ({ provider, res })),
     ),
   );
@@ -367,7 +367,7 @@ export async function browserMixSparks(
     ANTI_CLICHE_RULES,
     userPrompt,
     validateSparks,
-    { temperature: 0.9, maxTokens: 2000 },
+    { temperature: 0.9, maxTokens: 8192 },
   );
   const raceId = makeId();
   const labels = makeLabels(res.data.length);
@@ -474,7 +474,7 @@ export async function browserBuildLaunchPack(
       }
       return p;
     },
-    { temperature: 0.75, maxTokens: 3600 },
+    { temperature: 0.75, maxTokens: 10240 },
   );
   return res.data;
 }

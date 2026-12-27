@@ -301,11 +301,22 @@ export async function callChat(
 
     const data = JSON.parse(rawText) as {
       choices?: Array<{
-        message?: { content?: string | Array<{ text?: string }> };
+        finish_reason?: string | null;
+        message?: {
+          content?: string | Array<{ text?: string }> | null;
+          reasoning_content?: string | null;
+          reasoning?: string | null;
+        };
       }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+      };
       model?: string;
     };
-    const rawContent = data.choices?.[0]?.message?.content;
+    const choice = data.choices?.[0];
+    const rawContent = choice?.message?.content;
     const text =
       typeof rawContent === "string"
         ? rawContent
@@ -313,7 +324,24 @@ export async function callChat(
           ? rawContent.map((part) => part.text ?? "").join("")
           : "";
     if (!text.trim()) {
-      throw new Error(`模型「${provider.name}」返回了空内容。`);
+      const reasoningLen = (
+        choice?.message?.reasoning_content ??
+        choice?.message?.reasoning ??
+        ""
+      ).length;
+      const finishReason = choice?.finish_reason ?? "unknown";
+      const outTokens = data.usage?.completion_tokens ?? "?";
+      const hint =
+        finishReason === "length" && reasoningLen > 0
+          ? "思考过程占满了 max_tokens，导致正文未输出"
+          : finishReason === "content_filter"
+            ? "被模型安全策略拦截"
+            : reasoningLen > 0
+              ? "模型只输出了推理内容未输出最终 JSON"
+              : `响应结构摘要：${rawText.slice(0, 220)}`;
+      throw new Error(
+        `模型「${provider.name}」返回了空内容（finish_reason=${finishReason}, completion_tokens=${outTokens}, reasoning_chars=${reasoningLen}；${hint}）。`,
+      );
     }
     return {
       text: text.trim(),
@@ -364,14 +392,24 @@ export async function callStructured<T>(
     { role: "user", content: user },
   ];
 
-  // Try once with jsonMode fallback (some custom endpoints reject response_format)
+  // Try once with jsonMode; fall back cleanly if endpoint rejects response_format
+  // or returns empty content (common on reasoning models when json_object stalls).
   let first: ChatResult;
   try {
     first = await callChat(provider, messages, { ...options, jsonMode: true });
   } catch (err) {
     const msg = (err as Error).message;
-    if (msg.includes("HTTP 400") && msg.toLowerCase().includes("response_format")) {
-      first = await callChat(provider, messages, { ...options, jsonMode: false });
+    const shouldRetryPlain =
+      (msg.includes("HTTP 400") && msg.toLowerCase().includes("response_format")) ||
+      msg.includes("返回了空内容");
+    if (shouldRetryPlain) {
+      const bumpedMax =
+        options.maxTokens && options.maxTokens < 12_000 ? 12_000 : options.maxTokens;
+      first = await callChat(provider, messages, {
+        ...options,
+        ...(bumpedMax ? { maxTokens: bumpedMax } : {}),
+        jsonMode: false,
+      });
     } else {
       throw err;
     }
@@ -425,7 +463,7 @@ export async function testProvider(
       },
       { role: "user", content: "ping" },
     ],
-    { temperature: 0, maxTokens: 32, timeoutMs: 25_000 },
+    { temperature: 0, maxTokens: 512, timeoutMs: 30_000 },
   );
   return {
     ok: true,

@@ -235,7 +235,7 @@ export async function generateSparks(
         ANTI_CLICHE_RULES,
         userPrompt,
         SparkBatchSchema,
-        { temperature: provider.temperature ?? 0.95, maxTokens: 2800, timeoutMs: 75_000 },
+        { temperature: provider.temperature ?? 0.95, maxTokens: 8192, timeoutMs: 120_000 },
       );
       return { provider, res };
     }),
@@ -320,7 +320,7 @@ export async function mixSparks(
     ANTI_CLICHE_RULES,
     userPrompt,
     SparkBatchSchema,
-    { temperature: 0.9, maxTokens: 2000, timeoutMs: 75_000 },
+    { temperature: 0.9, maxTokens: 8192, timeoutMs: 120_000 },
   );
 
   const mergedSeeds: SeedTriple = {
@@ -509,7 +509,7 @@ export async function createBookFromSpark(
     "你是顶级长篇网文策划总编。所有人物必须有真实利益动机，绝不脸谱化；设定保持极简、局部优先、留有后期反转的战争迷雾；文字去AI腔，干脆利落。",
     userPrompt,
     LaunchPackSchema,
-    { temperature: 0.75, maxTokens: 3600, timeoutMs: 90_000 },
+    { temperature: 0.75, maxTokens: 10240, timeoutMs: 120_000 },
   );
 
   return saveLaunchPackToStore(store, res.data, spark);
