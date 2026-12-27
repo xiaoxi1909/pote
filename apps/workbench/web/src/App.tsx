@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  browserBuildLaunchPack,
+  browserGenerateSparks,
+  browserMixSparks,
+  browserTestProvider,
+  getEffectiveBrowserKey,
+  loadBrowserDirectMode,
+  loadBrowserKeys,
+  saveBrowserDirectMode,
+  saveBrowserKey,
+} from "./browser-ai";
+import {
   api,
   type AppStatePayload,
   type BookDetail,
@@ -67,6 +78,8 @@ export function App() {
 
   // Settings state
   const [draftModels, setDraftModels] = useState<PublicModelsConfig | null>(null);
+  const [directMode, setDirectMode] = useState<boolean>(() => loadBrowserDirectMode());
+  const [browserKeys, setBrowserKeys] = useState<Record<string, string>>(() => loadBrowserKeys());
   const [tasteDraft, setTasteDraft] = useState("");
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; msg: string }>>({});
@@ -137,8 +150,13 @@ export function App() {
   }, [loadInitial]);
 
   const configuredProviders = useMemo(
-    () => (state?.models.providers ?? []).filter((p) => p.enabled && p.hasKey && p.model),
-    [state],
+    () =>
+      (state?.models.providers ?? []).filter((p) => {
+        if (!p.enabled || !p.model || !p.baseUrl) return false;
+        if (p.preset === "ollama") return true;
+        return directMode ? Boolean(browserKeys[p.id]?.trim()) : p.hasKey;
+      }),
+    [state, directMode, browserKeys],
   );
 
   const hasReadyModel = configuredProviders.length > 0;
@@ -235,19 +253,40 @@ export function App() {
     setSparkBusy(true);
     setRevealModels(activeRaceCount < 2);
     try {
-      const res = await api<{
+      let res: {
         cards: SparkCard[];
         blindMode: boolean;
         errors: Array<{ error: string }>;
-      }>("/api/sparks/generate", {
-        method: "POST",
-        body: JSON.stringify({
-          seeds,
-          moodHint,
-          feedback,
-          blindRace: activeRaceCount >= 2,
-        }),
-      });
+      };
+      if (directMode && state) {
+        const selectedIds =
+          activeRaceCount >= 2 ? state.models.raceProviderIds : [];
+        let pool = configuredProviders.filter((p) =>
+          selectedIds.length > 0 ? selectedIds.includes(p.id) : p.id === state.models.roles.spark,
+        );
+        if (pool.length === 0 && configuredProviders[0]) pool = [configuredProviders[0]];
+        res = await browserGenerateSparks(
+          pool.map((p) => ({
+            provider: p,
+            apiKey: getEffectiveBrowserKey(p, browserKeys),
+          })),
+          { seeds, moodHint, feedback, taste: tasteDraft || state.taste },
+        );
+        await api("/api/sparks/save", {
+          method: "POST",
+          body: JSON.stringify({ cards: res.cards }),
+        }).catch(() => {});
+      } else {
+        res = await api("/api/sparks/generate", {
+          method: "POST",
+          body: JSON.stringify({
+            seeds,
+            moodHint,
+            feedback,
+            blindRace: activeRaceCount >= 2,
+          }),
+        });
+      }
       setSparks((prev) => [...res.cards, ...prev.slice(0, 16)]);
       setBlindMode(res.blindMode);
       setMixSelection([]);
@@ -284,10 +323,30 @@ export function App() {
     if (!cardA || !cardB) return;
     setSparkBusy(true);
     try {
-      const res = await api<{ cards: SparkCard[] }>("/api/sparks/mix", {
-        method: "POST",
-        body: JSON.stringify({ cardA, cardB, note: mixNote }),
-      });
+      let res: { cards: SparkCard[] };
+      if (directMode && state) {
+        const primary =
+          configuredProviders.find((p) => p.id === state.models.roles.spark) ??
+          configuredProviders[0];
+        if (!primary) throw new Error("请先配置至少一家模型 API Key");
+        res = await browserMixSparks(
+          primary,
+          getEffectiveBrowserKey(primary, browserKeys),
+          cardA,
+          cardB,
+          mixNote,
+          tasteDraft || state.taste,
+        );
+        await api("/api/sparks/save", {
+          method: "POST",
+          body: JSON.stringify({ cards: res.cards }),
+        }).catch(() => {});
+      } else {
+        res = await api<{ cards: SparkCard[] }>("/api/sparks/mix", {
+          method: "POST",
+          body: JSON.stringify({ cardA, cardB, note: mixNote }),
+        });
+      }
       setSparks((prev) => [...res.cards, ...prev]);
       setMixSelection([]);
       setMixNote("");
@@ -325,14 +384,33 @@ export function App() {
     if (!launchTarget) return;
     setLaunchBusy(true);
     try {
-      const res = await api<{
+      let res: {
         detail: BookDetail;
         books: AppStatePayload["books"];
         taste: string;
-      }>("/api/sparks/launch", {
-        method: "POST",
-        body: JSON.stringify({ spark: launchTarget, directorNote: launchNote }),
-      });
+      };
+      if (directMode && state) {
+        const primary =
+          configuredProviders.find((p) => p.id === state.models.roles.spark) ??
+          configuredProviders[0];
+        if (!primary) throw new Error("请先配置至少一家模型 API Key");
+        const pack = await browserBuildLaunchPack(
+          primary,
+          getEffectiveBrowserKey(primary, browserKeys),
+          launchTarget,
+          launchNote,
+          tasteDraft || state.taste,
+        );
+        res = await api("/api/books/from-pack", {
+          method: "POST",
+          body: JSON.stringify({ pack, spark: launchTarget }),
+        });
+      } else {
+        res = await api("/api/sparks/launch", {
+          method: "POST",
+          body: JSON.stringify({ spark: launchTarget, directorNote: launchNote }),
+        });
+      }
       setState((prev) => (prev ? { ...prev, books: res.books, taste: res.taste } : prev));
       setTasteDraft(res.taste);
       setActiveBook(res.detail);
@@ -462,6 +540,12 @@ export function App() {
   const handleSaveModels = async () => {
     if (!draftModels) return;
     try {
+      if (directMode) {
+        for (const p of draftModels.providers) {
+          if (p.apiKeyDraft?.trim()) saveBrowserKey(p.id, p.apiKeyDraft.trim());
+        }
+        setBrowserKeys(loadBrowserKeys());
+      }
       const res = await api<{ models: PublicModelsConfig }>("/api/models", {
         method: "PUT",
         body: JSON.stringify({
@@ -473,7 +557,8 @@ export function App() {
             model: p.model,
             temperature: p.temperature ?? 0.9,
             enabled: p.enabled,
-            ...(p.apiKeyDraft?.trim() ? { apiKey: p.apiKeyDraft.trim() } : {}),
+            // In browser direct mode, NEVER send API key to server!
+            ...(!directMode && p.apiKeyDraft?.trim() ? { apiKey: p.apiKeyDraft.trim() } : {}),
           })),
           roles: draftModels.roles,
           raceProviderIds: draftModels.raceProviderIds,
@@ -481,7 +566,12 @@ export function App() {
       });
       setState((prev) => (prev ? { ...prev, models: res.models } : prev));
       setDraftModels(res.models);
-      showToast("多模型配置已保存（API Key 仅存本机，权限 0600）", "ok");
+      showToast(
+        directMode
+          ? "已保存（浏览器直连模式：API Key 仅存在你的浏览器，未发送到云端沙箱）"
+          : "多模型配置已保存（API Key 仅存本机，权限 0600）",
+        "ok",
+      );
     } catch (err) {
       showToast((err as Error).message, "error");
     }
@@ -491,23 +581,25 @@ export function App() {
     setTestingId(provider.id);
     setTestResults((prev) => ({ ...prev, [provider.id]: { ok: true, msg: "正在测试…" } }));
     try {
-      const res = await api<{ latencyMs: number; model: string; reply: string }>(
-        "/api/models/test",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            providerId: provider.id,
-            draft: {
-              name: provider.name,
-              preset: provider.preset,
-              baseUrl: provider.baseUrl,
-              model: provider.model,
-              apiKey: provider.apiKeyDraft ?? "",
-              temperature: 0,
+      const res = directMode
+        ? await browserTestProvider(provider, getEffectiveBrowserKey(provider, browserKeys))
+        : await api<{ latencyMs: number; model: string; reply: string }>(
+            "/api/models/test",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                providerId: provider.id,
+                draft: {
+                  name: provider.name,
+                  preset: provider.preset,
+                  baseUrl: provider.baseUrl,
+                  model: provider.model,
+                  apiKey: provider.apiKeyDraft ?? "",
+                  temperature: 0,
+                },
+              }),
             },
-          }),
-        },
-      );
+          );
       setTestResults((prev) => ({
         ...prev,
         [provider.id]: { ok: true, msg: `✓ 连通成功 · ${res.latencyMs}ms · ${res.model}` },
@@ -983,8 +1075,31 @@ export function App() {
                 </button>
               </div>
               <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
-                API Key 仅保存在本机 <code>{state.libraryDir}/models.json</code>（0600 权限），留空保存不会覆盖已填密钥。
+                {directMode
+                  ? "当前为「浏览器直连 API」：API Key 仅保存在你的浏览器 localStorage，请求直连模型厂商，不经过云端沙箱。"
+                  : `当前为「本地后端转发」：API Key 仅保存在本机 ${state.libraryDir}/models.json（0600 权限），留空保存不会覆盖原密钥。`}
               </p>
+
+              <div className="control-row" style={{ marginBottom: 14, padding: "10px 12px", borderRadius: 10, background: directMode ? "var(--sage-soft)" : "var(--surface-muted)" }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 500, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={directMode}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setDirectMode(next);
+                      saveBrowserDirectMode(next);
+                      showToast(
+                        next
+                          ? "已切换为浏览器直连 API（适合 Arena 预览）"
+                          : "已切换为本地后端转发（适合在你自己电脑运行）",
+                        "info",
+                      );
+                    }}
+                  />
+                  浏览器直连 API（Arena 预览必开 · Key 不经云端后端）
+                </label>
+              </div>
 
               {draftModels.providers.map((p) => {
                 const tr = testResults[p.id];
@@ -1054,12 +1169,25 @@ export function App() {
                       </div>
                       <div className="field">
                         <label>
-                          API Key {p.hasKey && p.keyPreview ? `（已保存：${p.keyPreview}）` : ""}
+                          API Key{" "}
+                          {directMode
+                            ? browserKeys[p.id]
+                              ? `（浏览器已存：${browserKeys[p.id]!.slice(0, 4)}…${browserKeys[p.id]!.slice(-4)}）`
+                              : ""
+                            : p.hasKey && p.keyPreview
+                              ? `（已保存：${p.keyPreview}）`
+                              : ""}
                         </label>
                         <input
                           className="input"
                           type="password"
-                          placeholder={p.preset === "ollama" ? "本地 Ollama 可留空" : p.hasKey ? "留空保持原 Key" : "sk-..."}
+                          placeholder={
+                            p.preset === "ollama"
+                              ? "本地 Ollama 可留空"
+                              : (directMode ? Boolean(browserKeys[p.id]) : p.hasKey)
+                                ? "留空保持原 Key"
+                                : "sk-..."
+                          }
                           value={p.apiKeyDraft ?? ""}
                           onChange={(e) => updateProvider(p.id, { apiKeyDraft: e.target.value })}
                         />

@@ -12,6 +12,7 @@ import {
   mixSparks,
   readRuntimeConfig,
   rollSeeds,
+  saveLaunchPackToStore,
   saveModelsConfig,
   testProvider,
   toPublicModelsConfig,
@@ -304,6 +305,28 @@ async function handleApi(
       body.spark,
       body.directorNote,
     );
+    sendJson(res, 201, {
+      detail,
+      books: store.listBooks(),
+      taste: store.readTaste(),
+    });
+    return true;
+  }
+
+  // Save browser-generated sparks into local history (zero API key touches server!)
+  if (method === "POST" && pathname === "/api/sparks/save") {
+    const body = await readJsonBody<{ cards: SparkCard[] }>(req);
+    const incoming = Array.isArray(body.cards) ? body.cards : [];
+    const history = store.readJsonFile<SparkCard[]>(store.sparksPath, []);
+    store.writeJsonFile(store.sparksPath, [...incoming, ...history].slice(0, 60));
+    sendJson(res, 200, { ok: true, count: incoming.length });
+    return true;
+  }
+
+  // Save a browser-generated launch pack into SQLite + atomic Markdown (zero API key touches server!)
+  if (method === "POST" && pathname === "/api/books/from-pack") {
+    const body = await readJsonBody<{ pack: unknown; spark?: SparkCard }>(req);
+    const detail = saveLaunchPackToStore(store, body.pack, body.spark);
     sendJson(res, 201, {
       detail,
       books: store.listBooks(),

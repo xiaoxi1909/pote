@@ -349,6 +349,90 @@ export async function mixSparks(
   return { raceId, seeds: mergedSeeds, cards, errors: [], blindMode: false };
 }
 
+export function saveLaunchPackToStore(
+  store: LibraryStore,
+  rawPack: unknown,
+  spark?: SparkCard,
+): BookDetail {
+  const pack = LaunchPackSchema.parse(rawPack);
+  const book = store.createBook({
+    title: pack.title,
+    genre: pack.genre,
+    styleNotes: pack.styleNotes ?? "",
+  });
+
+  store.upsertContract(book.slug, {
+    ...pack.contract,
+    arcChange: pack.contract.arcChange ?? "",
+    taboos: pack.contract.taboos ?? [],
+  });
+
+  for (const ent of pack.entities) {
+    store.upsertEntity(book.slug, {
+      kind: ent.kind,
+      name: ent.name,
+      scope: ent.scope ?? "global",
+      canonLevel: ent.canonLevel ?? "soft",
+      publicBrief: ent.publicBrief,
+      secretNote: ent.secretNote ?? "",
+      actingHint: ent.actingHint ?? "",
+      firstChapterNo: 1,
+    });
+  }
+
+  for (const pr of pack.promises) {
+    store.addPromise(book.slug, {
+      kind: pr.kind,
+      visibility: pr.kind === "foreshadow" ? "author_only" : "reader",
+      title: pr.title,
+      detail: pr.detail ?? "",
+      heat: pr.heat ?? 4,
+      originChapterNo: 1,
+      lastChapterNo: 1,
+      targetHint: pr.targetHint ?? "",
+    });
+  }
+
+  for (const chPlan of pack.chapters) {
+    store.upsertPlan(book.slug, {
+      scope: "chapter",
+      refKey: `ch-${chPlan.chapterNo}`,
+      volumeNo: 1,
+      chapterNo: chPlan.chapterNo,
+      title: chPlan.title,
+      goal: chPlan.goal,
+      conflict: chPlan.conflict,
+      turn: chPlan.turn,
+      hook: chPlan.hook,
+      beats: chPlan.beats,
+      status: "active",
+    });
+  }
+
+  const ch1 = pack.chapters[0];
+  store.createChapter(book.slug, {
+    volumeNo: 1,
+    volumeTitle: "第一卷",
+    chapterNo: 1,
+    title: ch1?.title ?? "开局",
+    content: pack.chapter1DraftOpening,
+    status: "draft",
+  });
+
+  if (spark) {
+    const history = store.readJsonFile<SparkCard[]>(store.sparksPath, []);
+    const updated = history.map((c) =>
+      c.id === spark.id ? { ...c, status: "liked" as const } : c,
+    );
+    store.writeJsonFile(store.sparksPath, updated);
+    store.appendTaste("like", `立项选题：《${pack.title}》—— ${spark.hook}`);
+  }
+
+  const detail = store.getBookDetail(book.slug);
+  if (!detail) throw new Error("Failed to load newly created book");
+  return detail;
+}
+
 export async function createBookFromSpark(
   store: LibraryStore,
   provider: ModelProvider,
@@ -428,80 +512,5 @@ export async function createBookFromSpark(
     { temperature: 0.75, maxTokens: 3600, timeoutMs: 90_000 },
   );
 
-  const pack = res.data;
-  const book = store.createBook({
-    title: pack.title,
-    genre: pack.genre,
-    styleNotes: pack.styleNotes ?? "",
-  });
-
-  store.upsertContract(book.slug, {
-    ...pack.contract,
-    arcChange: pack.contract.arcChange ?? "",
-    taboos: pack.contract.taboos ?? [],
-  });
-
-  for (const ent of pack.entities) {
-    store.upsertEntity(book.slug, {
-      kind: ent.kind,
-      name: ent.name,
-      scope: ent.scope ?? "global",
-      canonLevel: ent.canonLevel ?? "soft",
-      publicBrief: ent.publicBrief,
-      secretNote: ent.secretNote ?? "",
-      actingHint: ent.actingHint ?? "",
-      firstChapterNo: 1,
-    });
-  }
-
-  for (const pr of pack.promises) {
-    store.addPromise(book.slug, {
-      kind: pr.kind,
-      visibility: pr.kind === "foreshadow" ? "author_only" : "reader",
-      title: pr.title,
-      detail: pr.detail ?? "",
-      heat: pr.heat ?? 4,
-      originChapterNo: 1,
-      lastChapterNo: 1,
-      targetHint: pr.targetHint ?? "",
-    });
-  }
-
-  for (const chPlan of pack.chapters) {
-    store.upsertPlan(book.slug, {
-      scope: "chapter",
-      refKey: `ch-${chPlan.chapterNo}`,
-      volumeNo: 1,
-      chapterNo: chPlan.chapterNo,
-      title: chPlan.title,
-      goal: chPlan.goal,
-      conflict: chPlan.conflict,
-      turn: chPlan.turn,
-      hook: chPlan.hook,
-      beats: chPlan.beats,
-      status: "active",
-    });
-  }
-
-  const ch1 = pack.chapters[0];
-  store.createChapter(book.slug, {
-    volumeNo: 1,
-    volumeTitle: "第一卷",
-    chapterNo: 1,
-    title: ch1?.title ?? "开局",
-    content: pack.chapter1DraftOpening,
-    status: "draft",
-  });
-
-  // Mark spark as liked & append positive taste memory
-  const history = store.readJsonFile<SparkCard[]>(store.sparksPath, []);
-  const updated = history.map((c) =>
-    c.id === spark.id ? { ...c, status: "liked" as const } : c,
-  );
-  store.writeJsonFile(store.sparksPath, updated);
-  store.appendTaste("like", `立项选题：《${pack.title}》—— ${spark.hook}`);
-
-  const detail = store.getBookDetail(book.slug);
-  if (!detail) throw new Error("Failed to load newly created book");
-  return detail;
+  return saveLaunchPackToStore(store, res.data, spark);
 }

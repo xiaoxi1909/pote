@@ -90,6 +90,7 @@ export {
   generateSparks,
   mixSparks,
   rollSeeds,
+  saveLaunchPackToStore,
 } from "./spark.js";
 export type { SeedTriple, SparkCard, SparkRaceResult } from "./spark.js";
 
