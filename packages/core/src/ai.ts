@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { ZodType } from "zod";
 import type { LibraryStore } from "./storage.js";
 
+const DEFAULT_SESSION_ID = `novelos-${randomUUID()}`;
+
 export type ModelRole = "spark" | "draft" | "ledger" | "critic";
 
 export interface ModelProvider {
@@ -231,6 +233,7 @@ export async function callChat(
     maxTokens?: number;
     timeoutMs?: number;
     jsonMode?: boolean;
+    sessionId?: string;
   } = {},
 ): Promise<ChatResult> {
   if (!isProviderConfigured(provider)) {
@@ -249,9 +252,18 @@ export async function callChat(
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    "User-Agent": "novelos-workbench/0.2.0",
   };
   if (provider.apiKey.trim()) {
     headers.Authorization = `Bearer ${provider.apiKey.trim()}`;
+  }
+  try {
+    const hostname = new URL(endpoint).hostname.toLowerCase();
+    if (hostname === "opencode.ai" || hostname.endsWith(".opencode.ai")) {
+      headers["x-opencode-session"] = options.sessionId?.trim() || DEFAULT_SESSION_ID;
+    }
+  } catch {
+    // ignore malformed URL; fetch below will surface a clear error
   }
 
   const body: Record<string, unknown> = {
