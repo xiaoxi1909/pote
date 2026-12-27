@@ -10,10 +10,13 @@ const MODE_STORAGE = "novelos_direct_mode_v1";
 export function loadBrowserDirectMode(): boolean {
   try {
     const val = localStorage.getItem(MODE_STORAGE);
-    // Default ON inside cloud preview so users can test APIs directly without hitting sandbox egress blocks
-    return val === null ? true : val === "1";
+    if (val !== null) return val === "1";
+    // Auto-default: local machine uses backend proxy (no CORS); cloud preview uses browser-direct.
+    const host = window.location.hostname.toLowerCase();
+    const isLocal = host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1";
+    return !isLocal;
   } catch {
-    return true;
+    return false;
   }
 }
 
