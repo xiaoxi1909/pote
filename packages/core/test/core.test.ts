@@ -6,6 +6,7 @@ import {
   LibraryStore,
   SCHEMA_VERSION,
   TABLE_NAMES,
+  cleanTitle,
   extractJsonBlock,
   getChatEndpoint,
   getSchemaVersion,
@@ -200,5 +201,9 @@ describe("@novelos/core multi-model config & spark seeds", () => {
 
     const cfg = readRuntimeConfig({});
     expect(cfg.port).toBe(4387);
+    expect(cleanTitle("《《寿元贷：我在仙门做暴雷的账》》")).toBe(
+      "寿元贷：我在仙门做暴雷的账",
+    );
+    expect(cleanTitle("「夜半修锁人」")).toBe("夜半修锁人");
   });
 });

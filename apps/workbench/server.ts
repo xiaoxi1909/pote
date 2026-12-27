@@ -5,6 +5,7 @@ import {
   LibraryStore,
   PROVIDER_PRESETS,
   createBookFromSpark,
+  generateAiSeeds,
   generateSparks,
   getProviderForRole,
   isProviderConfigured,
@@ -224,10 +225,39 @@ async function handleApi(
     return true;
   }
 
-  // Spark lab: generate sparks (single model or blind multi-model race)
+  // Spark lab: live AI-generated seed directions (not hardcoded!)
+  if (method === "POST" && pathname === "/api/sparks/ai-seeds") {
+    const body = await readJsonBody<{
+      locked?: Partial<SeedTriple>;
+      moodHint?: string;
+    }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先配置并启用「构思火花」模型 API Key" });
+      return true;
+    }
+    const seeds = await generateAiSeeds(provider, {
+      ...(body.locked ? { locked: body.locked } : {}),
+      ...(body.moodHint ? { moodHint: body.moodHint } : {}),
+      taste: store.readTaste(),
+    });
+    sendJson(res, 200, { seeds });
+    return true;
+  }
+
+  // Spark lab: clear saved spark history
+  if (method === "DELETE" && pathname === "/api/sparks") {
+    store.writeJsonFile(store.sparksPath, []);
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  // Spark lab: generate sparks (free cross-genre OR seeded; single model OR blind multi-model race)
   if (method === "POST" && pathname === "/api/sparks/generate") {
     const body = await readJsonBody<{
-      seeds: SeedTriple;
+      seeds?: SeedTriple;
+      mode?: "free" | "seeded";
       moodHint?: string;
       feedback?: string;
       blindRace?: boolean;
@@ -245,7 +275,8 @@ async function handleApi(
     }
 
     const race = await generateSparks(store, selected, {
-      seeds: body.seeds ?? rollSeeds(),
+      ...(body.seeds ? { seeds: body.seeds } : {}),
+      ...(body.mode ? { mode: body.mode } : {}),
       ...(body.moodHint ? { moodHint: body.moodHint } : {}),
       ...(body.feedback ? { feedback: body.feedback } : {}),
       ...(body.countPerModel ? { countPerModel: body.countPerModel } : {}),

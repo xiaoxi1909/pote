@@ -219,21 +219,70 @@ export async function browserTestProvider(
   return { latencyMs: res.latencyMs, model: res.model, reply: res.text.slice(0, 80) };
 }
 
-const ANTI_CLICHE_RULES = `你是一位极其毒舌、厌恶网文均值套路的金牌总编。
-【硬性禁区】严禁产出以下烂大街模板：
-- 叮！系统绑定/签到送无敌神功/属性面板一键加点
-- 退婚流/三年之期已到/废柴少爷打脸势利眼未婚妻
-- 随身戒指里的神秘老爷爷白给传承
-- 末日重生疯狂搬空超市囤货
-- 诡异复苏但“我能看见万物血条/提示框”的流水线写法
-- 营销号腔调（如“震惊！”“这一刻所有人都愣住了”“命运的齿轮开始转动”）
+function cleanTitle(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[《〈「『"'“”\s]+/, "")
+    .replace(/[》〉」』"'“”\s]+$/, "")
+    .replace(/^《+|》+$/g, "")
+    .trim();
+}
 
-【好火花的标准】
-- 必须死死咬合用户给定的 3 枚硬种子，不能偷偷丢掉其中任何一枚
-- 「opening200」必须是一段具体、有画面、带动作与冲突的开场第一幕（不是故事简介！）
-- 「ch3Payoff」必须写清主角怎么靠机制/算计/信息差赚到第一口甜头，不能靠对手降智
-- 「costAndLimit」必须真会卡住主角、制造后续两难
-- 「ch50DeathTrap」必须诚实指出这个脑洞写到 50 章最容易死在哪里`;
+const STORY_FIRST_SYSTEM = `你是一位眼光极其挑剔、只认“让人停不下来想翻下一页”的网文总编。
+你最讨厌两种废稿：一种是老掉牙的流水线爽文，另一种是听起来很高级、其实像桌游说明书和财务报告的“伪反套路”。
+
+【硬性禁区】
+1. 禁烂俗套路：叮！系统绑定/签到无敌/属性加点、退婚流/三年之期、戒指老爷爷、末日搬空超市、万物血条提示框、营销号腔（“震惊！”“这一刻所有人都愣住了”“命运齿轮”）。
+2. 禁廉价打脸开场：严禁“啪！砸本子/甩契约 → 满堂哄笑 → 主角笑眯眯递茶赔笑 → 反派嫌弃 → 主角心里暗爽”这种微短剧模板！
+3. 禁说明书与黑话：严禁金融/审计/法律/桌游黑话（资包、授信、合约、底价、损益、封泥编号、裂隙方位、冷却期、触发条件、不叠加、锁死通道）。全部用鲜活大白话讲人话！
+4. 禁中夹英：正文与字段里不要无故混入任何英文单词（如 “I 低头”）。
+5. 禁自带书名号：title 字段只写书名本身，不要加《》。
+
+【好故事火花的唯一标准】
+- hook（一句话卖点）：不超过 45 个字，小学生一眼就懂——到底爽在哪、离谱在哪、或者吓人在哪。
+- opening200（开场第一幕）：150–220 字的具体画面，直接抛一个让人心里一紧的异常、危机或两难选择。
+- ch3Payoff（第 3 章爽点）：写清主角怎么靠狠劲、脑子或真实代价捞到第一口甜头，对手不能是傻子。
+- costAndLimit（核心代价）：只写 1 条最扎心、一眼能懂的代价！
+- ch50DeathTrap（50 章防崩提醒）：大白话点出写长了最容易无聊或崩掉的地方。`;
+
+export async function browserGenerateAiSeeds(
+  provider: PublicModelProvider,
+  apiKey: string,
+  input: { locked?: Partial<SeedTriple>; moodHint?: string; taste: string },
+): Promise<SeedTriple> {
+  const kept: string[] = [];
+  if (input.locked?.role?.trim()) kept.push(`- 保留处境：${input.locked.role.trim()}`);
+  if (input.locked?.rule?.trim()) kept.push(`- 保留异变/规则：${input.locked.rule.trim()}`);
+  if (input.locked?.emotion?.trim()) kept.push(`- 保留情绪/爽感：${input.locked.emotion.trim()}`);
+  const userPrompt = [
+    "请现造 1 组新鲜、接地气、一眼就有画面的网文灵感种子（每条 12-30 字大白话，禁黑话，禁宗门做假账/修炉/太平间老梗）：",
+    kept.length > 0 ? `\n【已锁定，请原样保留并反差搭配】\n${kept.join("\n")}` : "",
+    input.moodHint?.trim() ? `\n【用户偏好】${input.moodHint.trim()}` : "",
+    `\n【品味记忆】\n${input.taste.slice(0, 1200)}`,
+    `\n返回 JSON：{"role":"...","rule":"...","emotion":"..."}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const res = await browserStructured(
+    provider,
+    apiKey,
+    "你是脑洞奇大、反感套路和黑话的网文策划。只讲人话。",
+    userPrompt,
+    (raw) => {
+      const o = raw as Record<string, unknown>;
+      if (typeof o?.role !== "string" || typeof o?.rule !== "string" || typeof o?.emotion !== "string") {
+        throw new Error("种子 JSON 缺少 role/rule/emotion");
+      }
+      return {
+        role: input.locked?.role?.trim() || o.role.trim(),
+        rule: input.locked?.rule?.trim() || o.rule.trim(),
+        emotion: input.locked?.emotion?.trim() || o.emotion.trim(),
+      };
+    },
+    { temperature: 1.0, maxTokens: 4096 },
+  );
+  return res.data;
+}
 
 function validateSparks(raw: unknown): Array<Omit<SparkCard, "id" | "blindLabel" | "providerId" | "providerName" | "modelName" | "seeds" | "createdAt" | "raceId" | "status">> {
   const obj = raw as { sparks?: unknown };
@@ -249,7 +298,7 @@ function validateSparks(raw: unknown): Array<Omit<SparkCard, "id" | "blindLabel"
       return String(s[k]).trim();
     };
     return {
-      title: req("title").slice(0, 40),
+      title: cleanTitle(req("title")).slice(0, 40),
       hook: req("hook").slice(0, 220),
       opening200: req("opening200").slice(0, 520),
       ch3Payoff: req("ch3Payoff").slice(0, 320),
@@ -269,7 +318,13 @@ function makeLabels(n: number): string[] {
 
 export async function browserGenerateSparks(
   providers: Array<{ provider: PublicModelProvider; apiKey: string }>,
-  input: { seeds: SeedTriple; moodHint?: string; feedback?: string; taste: string },
+  input: {
+    seeds: SeedTriple;
+    mode?: "free" | "seeded";
+    moodHint?: string;
+    feedback?: string;
+    taste: string;
+  },
 ): Promise<{ cards: SparkCard[]; blindMode: boolean; errors: Array<{ error: string }> }> {
   if (providers.length === 0) {
     throw new Error("请先在「多模型与品味」里填写至少一家模型的 API Key");
@@ -277,25 +332,42 @@ export async function browserGenerateSparks(
   const raceId = makeId();
   const count = providers.length > 1 ? 2 : 4;
   const blindMode = providers.length > 1;
+  const hasAnySeed = Boolean(input.seeds.role.trim() || input.seeds.rule.trim() || input.seeds.emotion.trim());
+  const useSeeds = (input.mode ?? (hasAnySeed ? "seeded" : "free")) === "seeded" && hasAnySeed;
+
+  const diversityDirective =
+    count >= 4
+      ? `【强制真差异化】这 ${count} 个火花必须彻底是 ${count} 本完全不同的书，覆盖不同题材（如都市现实异变 / 悬疑诡异 / 奇幻仙侠或古风 / 轻喜脑洞或科幻），职业、场景、第一幕动作完全不重合！`
+      : `【强制真差异化】这 ${count} 个火花必须是世界观、职业、开局危机完全不同的故事！`;
+
+  const seedSection = useSeeds
+    ? [
+        `【参考种子（请抓取灵感，但每张卡必须走出不同题材与完全不同的开局危机！）】`,
+        input.seeds.role.trim() ? `- 处境/身份：${input.seeds.role.trim()}` : "",
+        input.seeds.rule.trim() ? `- 异变/限制：${input.seeds.rule.trim()}` : "",
+        input.seeds.emotion.trim() ? `- 情绪/破局：${input.seeds.emotion.trim()}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : `【自由盲摇模式】完全不受固定种子束缚！请自由挑选最抓人、最让人上头的题材与切入点。`;
 
   const userPrompt = [
-    `请严格基于以下 3 枚硬种子碰撞出 ${count} 个彼此风格/世界观明显不同的原创长篇网文故事火花：`,
-    `- 处境/身份种子：${input.seeds.role}`,
-    `- 限制/机制种子：${input.seeds.rule}`,
-    `- 情绪/破局种子：${input.seeds.emotion}`,
+    `请一次性构思 ${count} 个让人看完开场第一幕就想追更的原创长篇网文火花。`,
+    diversityDirective,
+    seedSection,
     input.moodHint?.trim() ? `\n【读者额外口味提示】${input.moodHint.trim()}` : "",
     input.feedback?.trim() ? `\n【上轮吐槽/重摇要求】${input.feedback.trim()}` : "",
     `\n【读者长期品味记忆（taste.md）】\n${input.taste.slice(0, 2500)}`,
     `\n请返回 JSON 对象：{"sparks": [ ...${count} 条 ]}`,
-    `每条包含字段：title, hook, opening200, ch3Payoff, costAndLimit, ch50DeathTrap, tags。`,
+    `每条包含字段：title(不带《》), hook(≤45字大白话), opening200(具体危机第一幕), ch3Payoff, costAndLimit(1条硬代价), ch50DeathTrap, tags。`,
   ]
     .filter(Boolean)
     .join("\n");
 
   const settled = await Promise.allSettled(
     providers.map(({ provider, apiKey }) =>
-      browserStructured(provider, apiKey, ANTI_CLICHE_RULES, userPrompt, validateSparks, {
-        temperature: provider.temperature ?? 0.95,
+      browserStructured(provider, apiKey, STORY_FIRST_SYSTEM, userPrompt, validateSparks, {
+        temperature: provider.temperature ?? 0.98,
         maxTokens: 8192,
       }).then((res) => ({ provider, res })),
     ),
@@ -314,7 +386,7 @@ export async function browserGenerateSparks(
           providerId: provider.id,
           providerName: provider.name,
           modelName: res.model,
-          seeds: input.seeds,
+          seeds: useSeeds ? input.seeds : { role: "", rule: "", emotion: "" },
           createdAt: new Date().toISOString(),
           raceId,
           status: "active",
@@ -351,12 +423,12 @@ export async function browserMixSparks(
   taste: string,
 ): Promise<{ cards: SparkCard[] }> {
   const userPrompt = [
-    `请把以下两张火花卡的最有趣反差与机制熔炼成 2 个全新、逻辑自洽的长篇网文故事火花：`,
-    `\n【火花 A】${cardA.title}\n- 核心反差：${cardA.hook}\n- 代价限制：${cardA.costAndLimit}\n- 第3章爽点：${cardA.ch3Payoff}`,
-    `\n【火花 B】${cardB.title}\n- 核心反差：${cardB.hook}\n- 代价限制：${cardB.costAndLimit}\n- 第3章爽点：${cardB.ch3Payoff}`,
+    `请把以下两张火花卡的最抓人元素融合成 2 个全新、逻辑自洽、讲人话的长篇网文故事火花（禁金融/桌游黑话、禁自带《》）：`,
+    `\n【火花 A】${cleanTitle(cardA.title)}\n- 一句话卖点：${cardA.hook}\n- 核心代价：${cardA.costAndLimit}\n- 第3章爽点：${cardA.ch3Payoff}`,
+    `\n【火花 B】${cleanTitle(cardB.title)}\n- 一句话卖点：${cardB.hook}\n- 核心代价：${cardB.costAndLimit}\n- 第3章爽点：${cardB.ch3Payoff}`,
     note.trim() ? `\n【导演混搭指令】${note.trim()}` : "",
     `\n【读者品味记忆】\n${taste.slice(0, 2000)}`,
-    `\n返回 JSON：{"sparks": [2条]}，字段同：title, hook, opening200, ch3Payoff, costAndLimit, ch50DeathTrap, tags。`,
+    `\n返回 JSON：{"sparks": [2条]}，字段同：title(不带《》), hook(≤45字大白话), opening200, ch3Payoff, costAndLimit, ch50DeathTrap, tags。`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -364,10 +436,10 @@ export async function browserMixSparks(
   const res = await browserStructured(
     provider,
     apiKey,
-    ANTI_CLICHE_RULES,
+    STORY_FIRST_SYSTEM,
     userPrompt,
     validateSparks,
-    { temperature: 0.9, maxTokens: 8192 },
+    { temperature: 0.92, maxTokens: 8192 },
   );
   const raceId = makeId();
   const labels = makeLabels(res.data.length);

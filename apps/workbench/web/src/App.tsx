@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   browserBuildLaunchPack,
+  browserGenerateAiSeeds,
   browserGenerateSparks,
   browserMixSparks,
   browserTestProvider,
@@ -39,6 +40,15 @@ const ENTITY_KIND_LABELS: Record<string, string> = {
   faction: "势力",
 };
 
+function displayTitle(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[《〈「『"'“”\s]+/, "")
+    .replace(/[》〉」』"'“”\s]+$/, "")
+    .replace(/^《+|》+$/g, "")
+    .trim();
+}
+
 export function App() {
   const [tab, setTab] = useState<TabKey>("spark");
   const [state, setState] = useState<AppStatePayload | null>(null);
@@ -47,19 +57,22 @@ export function App() {
 
   // Spark lab state
   const [seeds, setSeeds] = useState<SeedTriple>({
-    role: "点击「重摇」抽取处境种子",
-    rule: "点击「重摇」抽取限制种子",
-    emotion: "点击「重摇」抽取情绪种子",
+    role: "",
+    rule: "",
+    emotion: "",
   });
   const [locked, setLocked] = useState<Partial<Record<keyof SeedTriple, boolean>>>({});
   const [moodHint, setMoodHint] = useState("");
   const [feedback, setFeedback] = useState("");
   const [sparks, setSparks] = useState<SparkCard[]>([]);
+  const [currentRaceId, setCurrentRaceId] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
   const [blindMode, setBlindMode] = useState(false);
   const [revealModels, setRevealModels] = useState(false);
   const [mixSelection, setMixSelection] = useState<string[]>([]);
   const [mixNote, setMixNote] = useState("");
   const [sparkBusy, setSparkBusy] = useState(false);
+  const [seedBusy, setSeedBusy] = useState(false);
   const [launchTarget, setLaunchTarget] = useState<SparkCard | null>(null);
   const [launchNote, setLaunchNote] = useState("");
   const [launchBusy, setLaunchBusy] = useState(false);
@@ -121,11 +134,7 @@ export function App() {
       setDraftModels(data.models);
       setTasteDraft(data.taste);
       setSparks(data.recentSparks);
-      const seedRes = await api<{ seeds: SeedTriple }>("/api/sparks/seeds", {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      setSeeds(seedRes.seeds);
+      setCurrentRaceId(data.recentSparks[0]?.raceId ?? null);
       if (data.books.length > 0 && data.books[0]) {
         const bookRes = await api<{ detail: BookDetail }>(
           `/api/books/${encodeURIComponent(data.books[0].slug)}`,
@@ -243,13 +252,94 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [tab, handleSaveChapter]);
 
+  const hasAnySeed = Boolean(
+    seeds.role.trim() || seeds.rule.trim() || seeds.emotion.trim(),
+  );
+
+  const currentCards = useMemo(() => {
+    if (sparks.length === 0) return [];
+    const targetRace = currentRaceId ?? sparks[0]!.raceId;
+    return sparks.filter((c) => c.raceId === targetRace);
+  }, [sparks, currentRaceId]);
+
+  const historyBatches = useMemo(() => {
+    if (sparks.length === 0) return [];
+    const targetRace = currentRaceId ?? sparks[0]!.raceId;
+    const map = new Map<string, SparkCard[]>();
+    for (const c of sparks) {
+      if (c.raceId === targetRace) continue;
+      const list = map.get(c.raceId) ?? [];
+      list.push(c);
+      map.set(c.raceId, list);
+    }
+    return Array.from(map.entries()).map(([raceId, cards]) => ({
+      raceId,
+      createdAt: cards[0]?.createdAt ?? "",
+      cards,
+    }));
+  }, [sparks, currentRaceId]);
+
+  const handleAiSeeds = async () => {
+    if (!hasReadyModel) {
+      showToast("请先去「多模型与品味」填入 API Key", "error");
+      setTab("settings");
+      return;
+    }
+    setSeedBusy(true);
+    try {
+      const lockedValues: Partial<SeedTriple> = {};
+      if (locked.role && seeds.role.trim()) lockedValues.role = seeds.role.trim();
+      if (locked.rule && seeds.rule.trim()) lockedValues.rule = seeds.rule.trim();
+      if (locked.emotion && seeds.emotion.trim()) lockedValues.emotion = seeds.emotion.trim();
+
+      let nextSeeds: SeedTriple;
+      if (directMode && state) {
+        const primary =
+          configuredProviders.find((p) => p.id === state.models.roles.spark) ??
+          configuredProviders[0];
+        if (!primary) throw new Error("请先配置至少一家模型 API Key");
+        nextSeeds = await browserGenerateAiSeeds(
+          primary,
+          getEffectiveBrowserKey(primary, browserKeys),
+          { locked: lockedValues, moodHint, taste: tasteDraft || state.taste },
+        );
+      } else {
+        const res = await api<{ seeds: SeedTriple }>("/api/sparks/ai-seeds", {
+          method: "POST",
+          body: JSON.stringify({ locked: lockedValues, moodHint }),
+        });
+        nextSeeds = res.seeds;
+      }
+      setSeeds(nextSeeds);
+      showToast("已由 AI 现造一组全新种子（可直接手改或锁定）", "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setSeedBusy(false);
+    }
+  };
+
+  const handleClearSparks = async () => {
+    try {
+      await api("/api/sparks", { method: "DELETE" });
+      setSparks([]);
+      setCurrentRaceId(null);
+      setMixSelection([]);
+      setShowHistory(false);
+      showToast("已清空全部火花卡历史", "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    }
+  };
+
   // Spark actions
-  const handleGenerateSparks = async () => {
+  const handleGenerateSparks = async (mode: "free" | "seeded") => {
     if (!hasReadyModel) {
       showToast("请先去「多模型与品味」填入 API Key（如 DeepSeek V4.1 Flash）", "error");
       setTab("settings");
       return;
     }
+    const effectiveMode = mode === "seeded" && hasAnySeed ? "seeded" : "free";
     setSparkBusy(true);
     setRevealModels(activeRaceCount < 2);
     try {
@@ -270,7 +360,13 @@ export function App() {
             provider: p,
             apiKey: getEffectiveBrowserKey(p, browserKeys),
           })),
-          { seeds, moodHint, feedback, taste: tasteDraft || state.taste },
+          {
+            seeds,
+            mode: effectiveMode,
+            moodHint,
+            feedback,
+            taste: tasteDraft || state.taste,
+          },
         );
         await api("/api/sparks/save", {
           method: "POST",
@@ -280,14 +376,18 @@ export function App() {
         res = await api("/api/sparks/generate", {
           method: "POST",
           body: JSON.stringify({
-            seeds,
+            seeds: effectiveMode === "seeded" ? seeds : { role: "", rule: "", emotion: "" },
+            mode: effectiveMode,
             moodHint,
             feedback,
             blindRace: activeRaceCount >= 2,
           }),
         });
       }
-      setSparks((prev) => [...res.cards, ...prev.slice(0, 16)]);
+      const newRaceId = res.cards[0]?.raceId ?? null;
+      setSparks((prev) => [...res.cards, ...prev].slice(0, 60));
+      setCurrentRaceId(newRaceId);
+      setShowHistory(false);
       setBlindMode(res.blindMode);
       setMixSelection([]);
       setFeedback("");
@@ -296,8 +396,10 @@ export function App() {
       } else {
         showToast(
           res.blindMode
-            ? `盲选赛马完成！已混合打乱 ${res.cards.length} 张火花卡`
-            : `已生成 ${res.cards.length} 张反套路火花卡`,
+            ? `盲选赛马完成！本轮已产出 ${res.cards.length} 张新卡（旧卡已收进历史）`
+            : effectiveMode === "free"
+              ? `自由盲摇完成！本轮 ${res.cards.length} 张跨题材新卡（旧卡已收进历史）`
+              : `已按种子生成本轮 ${res.cards.length} 张新卡（旧卡已收进历史）`,
           "ok",
         );
       }
@@ -347,10 +449,11 @@ export function App() {
           body: JSON.stringify({ cardA, cardB, note: mixNote }),
         });
       }
-      setSparks((prev) => [...res.cards, ...prev]);
+      setSparks((prev) => [...res.cards, ...prev].slice(0, 60));
+      setCurrentRaceId(res.cards[0]?.raceId ?? null);
       setMixSelection([]);
       setMixNote("");
-      showToast(`已混搭生成 ${res.cards.length} 张新火花卡`, "ok");
+      showToast(`已混搭生成本轮 ${res.cards.length} 张新火花卡（旧卡已收进历史）`, "ok");
     } catch (err) {
       showToast((err as Error).message, "error");
     } finally {
@@ -682,21 +785,53 @@ export function App() {
         {tab === "spark" && (
           <>
             <div className="hero-intro">
-              <h1>脑子一片空白？让三枚怪种子替你撞出故事</h1>
+              <h1>脑子一片空白？直接盲摇，或者只丢一个模糊念头</h1>
               <p>
-                不用自己硬憋脑洞。锁定你顺眼的种子，让模型在窄巷里撞出反套路火花——你只负责挑、混搭、吐槽。
+                种子现在<strong>完全可选、可直接手改</strong>：推荐先点「自由盲摇 4 个跨题材脑洞」，不绑死任何词条，逼模型一次端出 4 本完全不同的故事。
               </p>
             </div>
 
             <section className="seed-panel">
+              <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
+                  可选参考种子（可全部留空；锁定后「AI 现造」与「本地词条」都会保留它）
+                </span>
+                <div className="control-row" style={{ gap: 6 }}>
+                  <button
+                    className="btn btn-sm"
+                    disabled={seedBusy}
+                    onClick={() => void handleAiSeeds()}
+                  >
+                    {seedBusy ? "生成中…" : "AI 现造新种子"}
+                  </button>
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => void rollSeedTriple()}
+                  >
+                    本地随机词条
+                  </button>
+                  {hasAnySeed && (
+                    <button
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => {
+                        setSeeds({ role: "", rule: "", emotion: "" });
+                        setLocked({});
+                      }}
+                    >
+                      清空种子
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="seed-grid">
                 {(
                   [
-                    ["role", "① 处境 / 职业种子"],
-                    ["rule", "② 限制 / 荒诞规则"],
-                    ["emotion", "③ 情绪 / 破局方式"],
+                    ["role", "① 处境 / 身份（可选）", "留空 = 不限制主角身份"],
+                    ["rule", "② 异变 / 规则（可选）", "留空 = 由 AI 自由设计卖点"],
+                    ["emotion", "③ 情绪 / 爽感（可选）", "留空 = 自由发挥节奏与氛围"],
                   ] as const
-                ).map(([key, label]) => (
+                ).map(([key, label, placeholder]) => (
                   <div key={key} className={`seed-card ${locked[key] ? "locked" : ""}`}>
                     <div className="seed-label-row">
                       <span>{label}</span>
@@ -707,7 +842,24 @@ export function App() {
                         {locked[key] ? "已锁定" : "锁定"}
                       </button>
                     </div>
-                    <div className="seed-text">{seeds[key]}</div>
+                    <textarea
+                      className="textarea"
+                      style={{
+                        width: "100%",
+                        minHeight: 54,
+                        fontSize: 13.5,
+                        lineHeight: 1.5,
+                        border: "none",
+                        background: "transparent",
+                        padding: 0,
+                        resize: "vertical",
+                      }}
+                      placeholder={placeholder}
+                      value={seeds[key]}
+                      onChange={(e) =>
+                        setSeeds((prev) => ({ ...prev, [key]: e.target.value }))
+                      }
+                    />
                   </div>
                 ))}
               </div>
@@ -715,29 +867,34 @@ export function App() {
               <div className="control-row">
                 <input
                   className="input grow"
-                  placeholder="可选：一句口味提示（如：偏悬疑暗黑、别太苦大仇深、现代都市）"
+                  placeholder="可选：一句口味提示（如：偏悬疑惊悚、别写修仙、想要现代都市强代入）"
                   value={moodHint}
                   onChange={(e) => setMoodHint(e.target.value)}
                 />
                 <input
                   className="input grow"
-                  placeholder="可选：上轮哪里不行（如：反派太蠢、机制太像系统）"
+                  placeholder="可选：上轮哪里不好（如：黑话太多、开场像微短剧、两张太像）"
                   value={feedback}
                   onChange={(e) => setFeedback(e.target.value)}
                 />
-                <button className="btn" onClick={() => void rollSeedTriple()}>
-                  重摇未锁定种子
-                </button>
                 <button
                   className="btn btn-primary"
                   disabled={sparkBusy}
-                  onClick={() => void handleGenerateSparks()}
+                  onClick={() => void handleGenerateSparks("free")}
                 >
                   {sparkBusy
-                    ? "正在碰撞生成…"
+                    ? "正在构思…"
                     : activeRaceCount >= 2
-                      ? `盲选赛马（${activeRaceCount} 家并行）`
-                      : "摇 4 张反套路火花卡"}
+                      ? `自由盲选赛马（${activeRaceCount} 家并行）`
+                      : "自由盲摇 4 个跨题材脑洞"}
+                </button>
+                <button
+                  className="btn"
+                  disabled={sparkBusy || !hasAnySeed}
+                  title={hasAnySeed ? "参考上方填好的种子生成 4 张差异化火花卡" : "先填入或生成至少一条种子再使用"}
+                  onClick={() => void handleGenerateSparks("seeded")}
+                >
+                  按当前种子撞火花
                 </button>
               </div>
             </section>
@@ -753,7 +910,7 @@ export function App() {
                     <input
                       className="input"
                       style={{ minWidth: 220 }}
-                      placeholder="混搭方向（如：用A的职业+B的规则）"
+                      placeholder="混搭方向（如：用A的危机+B的性格，别用黑话）"
                       value={mixNote}
                       onChange={(e) => setMixNote(e.target.value)}
                     />
@@ -767,18 +924,7 @@ export function App() {
                   </div>
                 )}
                 <button className="btn btn-sm btn-ghost" onClick={() => setMixSelection([])}>
-                  清空
-                </button>
-              </div>
-            )}
-
-            {blindMode && sparks.length > 0 && (
-              <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 14 }}>
-                <span style={{ fontSize: 13, color: "var(--ink-soft)" }}>
-                  当前处于盲选模式：模型名已隐藏，避免品牌滤镜影响判断。
-                </span>
-                <button className="btn btn-sm" onClick={() => setRevealModels((v) => !v)}>
-                  {revealModels ? "重新隐藏模型名" : "揭晓模型来源"}
+                  取消选择
                 </button>
               </div>
             )}
@@ -788,80 +934,196 @@ export function App() {
                 <p style={{ fontSize: 16, marginBottom: 8 }}>还没有生成的火花卡</p>
                 <p style={{ fontSize: 13, marginBottom: 16 }}>
                   {hasReadyModel
-                    ? "上方已经随机抽好了 3 枚怪种子，直接点击「摇 4 张反套路火花卡」就能开摇。"
-                    : "先花 30 秒在「多模型与品味」里填入 DeepSeek V4.1 Flash 的 API Key，就可以开摇。"}
+                    ? "直接点上方「自由盲摇 4 个跨题材脑洞」即可开摇，不用填任何种子。"
+                    : "先花 30 秒在「多模型与品味」里填入模型 API Key，就可以开摇。"}
                 </p>
                 {!hasReadyModel && (
                   <button className="btn btn-primary" onClick={() => setTab("settings")}>
-                    去填 DeepSeek API Key →
+                    去填模型 API Key →
                   </button>
                 )}
               </div>
             ) : (
-              <div className="spark-grid">
-                {sparks.map((card) => {
-                  const isMixed = mixSelection.includes(card.id);
-                  return (
-                    <article
-                      key={card.id}
-                      className={`spark-card ${isMixed ? "selected" : ""} ${card.status === "rejected" ? "rejected" : ""}`}
+              <>
+                <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+                  <div className="control-row" style={{ gap: 8 }}>
+                    <strong style={{ fontSize: 14 }}>
+                      本轮最新（{currentCards.length} 张）
+                    </strong>
+                    {blindMode && (
+                      <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
+                        盲选模式已隐藏模型名
+                      </span>
+                    )}
+                  </div>
+                  <div className="control-row" style={{ gap: 8 }}>
+                    {blindMode && (
+                      <button className="btn btn-sm" onClick={() => setRevealModels((v) => !v)}>
+                        {revealModels ? "重新隐藏模型名" : "揭晓模型来源"}
+                      </button>
+                    )}
+                    <button
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => {
+                        if (window.confirm("确定清空本机保存的全部火花卡记录吗？（已开书的作品和 taste.md 不会受影响）")) {
+                          void handleClearSparks();
+                        }
+                      }}
                     >
-                      <div className="spark-head">
-                        <div>
-                          <div className="control-row" style={{ gap: 6 }}>
-                            <span className="badge accent">{card.blindLabel}</span>
-                            {card.tags.map((t) => (
-                              <span key={t} className="badge">{t}</span>
-                            ))}
-                            {(revealModels || !blindMode) && (
-                              <span className="badge sage">{card.providerName}</span>
-                            )}
-                            {card.status === "liked" && <span className="badge sage">已立项</span>}
-                            {card.status === "rejected" && <span className="badge amber">已毙掉</span>}
+                      清空全部
+                    </button>
+                  </div>
+                </div>
+
+                <div className="spark-grid">
+                  {currentCards.map((card) => {
+                    const isMixed = mixSelection.includes(card.id);
+                    return (
+                      <article
+                        key={card.id}
+                        className={`spark-card ${isMixed ? "selected" : ""} ${card.status === "rejected" ? "rejected" : ""}`}
+                      >
+                        <div className="spark-head">
+                          <div>
+                            <div className="control-row" style={{ gap: 6 }}>
+                              <span className="badge accent">{card.blindLabel}</span>
+                              {card.tags.map((t) => (
+                                <span key={t} className="badge">{t}</span>
+                              ))}
+                              {(revealModels || !blindMode) && (
+                                <span className="badge sage">{card.providerName}</span>
+                              )}
+                              {card.status === "liked" && <span className="badge sage">已立项</span>}
+                              {card.status === "rejected" && <span className="badge amber">已毙掉</span>}
+                            </div>
+                            <h2 className="spark-title">《{displayTitle(card.title)}》</h2>
                           </div>
-                          <h2 className="spark-title">《{card.title}》</h2>
                         </div>
-                      </div>
 
-                      <p className="spark-hook">{card.hook}</p>
-                      <div className="spark-opening">{card.opening200}</div>
+                        <p className="spark-hook">{card.hook}</p>
+                        <div className="spark-opening">{card.opening200}</div>
 
-                      <div className="spark-meta">
-                        <div><strong>第 3 章爽点：</strong>{card.ch3Payoff}</div>
-                        <div><strong>代价与限制：</strong>{card.costAndLimit}</div>
-                        <div><strong>50 章死因预警：</strong>{card.ch50DeathTrap}</div>
-                      </div>
+                        <div className="spark-meta">
+                          <div><strong>第 3 章爽点：</strong>{card.ch3Payoff}</div>
+                          <div><strong>核心代价：</strong>{card.costAndLimit}</div>
+                          <div><strong>50 章防崩提醒：</strong>{card.ch50DeathTrap}</div>
+                        </div>
 
-                      <div className="spark-actions">
-                        <button
-                          className="btn btn-primary btn-sm"
-                          onClick={() => {
-                            setLaunchTarget(card);
-                            setLaunchNote("");
-                          }}
-                        >
-                          就写它 → 一键开书
-                        </button>
-                        <button
-                          className={`btn btn-sm ${isMixed ? "btn-sage" : ""}`}
-                          onClick={() => toggleMix(card.id)}
-                        >
-                          {isMixed ? "已选混搭" : "加入混搭"}
-                        </button>
-                        <button
-                          className="btn btn-sm btn-ghost"
-                          onClick={() => {
-                            setRejectTarget(card);
-                            setRejectReason("");
-                          }}
-                        >
-                          太俗了 / 吐槽
-                        </button>
+                        <div className="spark-actions">
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => {
+                              setLaunchTarget(card);
+                              setLaunchNote("");
+                            }}
+                          >
+                            就写它 → 一键开书
+                          </button>
+                          <button
+                            className={`btn btn-sm ${isMixed ? "btn-sage" : ""}`}
+                            onClick={() => toggleMix(card.id)}
+                          >
+                            {isMixed ? "已选混搭" : "加入混搭"}
+                          </button>
+                          <button
+                            className="btn btn-sm btn-ghost"
+                            onClick={() => {
+                              setRejectTarget(card);
+                              setRejectReason("");
+                            }}
+                          >
+                            太俗了 / 吐槽
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {historyBatches.length > 0 && (
+                  <div style={{ marginTop: 22 }}>
+                    <button
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => setShowHistory((v) => !v)}
+                    >
+                      {showHistory ? "▼ 收起" : "▶ 展开"} 历史批次（{historyBatches.length} 批 ·{" "}
+                      {historyBatches.reduce((sum, b) => sum + b.cards.length, 0)} 张）
+                    </button>
+
+                    {showHistory && (
+                      <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 18 }}>
+                        {historyBatches.map((batch, idx) => (
+                          <div key={batch.raceId}>
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: "var(--ink-faint)",
+                                marginBottom: 8,
+                              }}
+                            >
+                              历史批次 #{historyBatches.length - idx} · {batch.cards.length} 张 ·{" "}
+                              {batch.createdAt ? new Date(batch.createdAt).toLocaleString() : ""}
+                            </div>
+                            <div className="spark-grid">
+                              {batch.cards.map((card) => {
+                                const isMixed = mixSelection.includes(card.id);
+                                return (
+                                  <article
+                                    key={card.id}
+                                    className={`spark-card ${isMixed ? "selected" : ""} ${card.status === "rejected" ? "rejected" : ""}`}
+                                    style={{ opacity: 0.9 }}
+                                  >
+                                    <div className="spark-head">
+                                      <div>
+                                        <div className="control-row" style={{ gap: 6 }}>
+                                          <span className="badge">{card.blindLabel}</span>
+                                          {card.tags.map((t) => (
+                                            <span key={t} className="badge">{t}</span>
+                                          ))}
+                                          <span className="badge sage">{card.providerName}</span>
+                                        </div>
+                                        <h2 className="spark-title">《{displayTitle(card.title)}》</h2>
+                                      </div>
+                                    </div>
+                                    <p className="spark-hook">{card.hook}</p>
+                                    <div className="spark-opening">{card.opening200}</div>
+                                    <div className="spark-actions">
+                                      <button
+                                        className="btn btn-primary btn-sm"
+                                        onClick={() => {
+                                          setLaunchTarget(card);
+                                          setLaunchNote("");
+                                        }}
+                                      >
+                                        就写它 → 一键开书
+                                      </button>
+                                      <button
+                                        className={`btn btn-sm ${isMixed ? "btn-sage" : ""}`}
+                                        onClick={() => toggleMix(card.id)}
+                                      >
+                                        {isMixed ? "已选混搭" : "加入混搭"}
+                                      </button>
+                                      <button
+                                        className="btn btn-sm btn-ghost"
+                                        onClick={() => {
+                                          setRejectTarget(card);
+                                          setRejectReason("");
+                                        }}
+                                      >
+                                        吐槽
+                                      </button>
+                                    </div>
+                                  </article>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    </article>
-                  );
-                })}
-              </div>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
@@ -1272,7 +1534,7 @@ export function App() {
       {launchTarget && (
         <div className="modal-backdrop" onClick={() => !launchBusy && setLaunchTarget(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>一键开书：《{launchTarget.title}》</h2>
+            <h2>一键开书：《{displayTitle(launchTarget.title)}》</h2>
             <p style={{ fontSize: 13.5, color: "var(--ink-soft)", marginTop: 0 }}>
               AI 会一次性为你起草：核心设定卡、4–6 个最小世界/人物卡（含留白悬念）、前 3 章章纲、以及第一章 400 字开篇正文——全部落地到本机 SQLite 和 Markdown 文件。
             </p>
@@ -1299,7 +1561,7 @@ export function App() {
       {rejectTarget && (
         <div className="modal-backdrop" onClick={() => setRejectTarget(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>毙掉《{rejectTarget.title}》</h2>
+            <h2>毙掉《{displayTitle(rejectTarget.title)}》</h2>
             <p style={{ fontSize: 13.5, color: "var(--ink-soft)", marginTop: 0 }}>
               写一句吐槽（可空），它会自动记进 <code>taste.md</code>，让下次生成更懂你。
             </p>

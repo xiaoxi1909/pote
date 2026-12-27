@@ -60,6 +60,15 @@ export interface SeedTriple {
   emotion: string;
 }
 
+export function cleanTitle(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[《〈「『"'“”\s]+/, "")
+    .replace(/[》〉」』"'“”\s]+$/, "")
+    .replace(/^《+|》+$/g, "")
+    .trim();
+}
+
 export function pickRandom<T>(arr: readonly T[], exclude?: string): T {
   const pool = exclude && arr.length > 1 ? arr.filter((x) => x !== exclude) : [...arr];
   const idx = Math.floor(Math.random() * pool.length);
@@ -73,6 +82,12 @@ export function rollSeeds(locked?: Partial<SeedTriple>, previous?: SeedTriple): 
     emotion: locked?.emotion || pickRandom(SEED_EMOTIONS, previous?.emotion),
   };
 }
+
+export const AiSeedsSchema = z.object({
+  role: z.string().min(1).max(80),
+  rule: z.string().min(1).max(80),
+  emotion: z.string().min(1).max(80),
+});
 
 // ---------------------------------------------------------------------------
 // Spark Cards & Launch Pack Schemas
@@ -171,32 +186,71 @@ export const LaunchPackSchema = z.object({
   chapter1DraftOpening: z.string().min(1),
 });
 
-const ANTI_CLICHE_RULES = `你是一位极其毒舌、厌恶网文均值套路的金牌总编。
-【硬性禁区】严禁产出以下烂大街模板：
-- 叮！系统绑定/签到送无敌神功/属性面板一键加点
-- 退婚流/三年之期已到/废柴少爷打脸势利眼未婚妻
-- 随身戒指里的神秘老爷爷白给传承
-- 末日重生疯狂搬空超市囤货
-- 诡异复苏但“我能看见万物血条/提示框”的流水线写法
-- 营销号腔调（如“震惊！”“这一刻所有人都愣住了”“命运的齿轮开始转动”）
+const STORY_FIRST_SYSTEM = `你是一位眼光极其挑剔、只认“让人停不下来想翻下一页”的网文总编。
+你最讨厌两种废稿：一种是老掉牙的流水线爽文，另一种是听起来很高级、其实像桌游说明书和财务报告的“伪反套路”。
 
-【好火花的标准】
-- 必须死死咬合用户给定的 3 枚硬种子，不能偷偷丢掉其中任何一枚
-- 「opening200」必须是一段**具体、有画面、带动作与冲突的开场第一幕**（不是故事简介！）
-- 「ch3Payoff」必须写清主角怎么靠机制/算计/信息差赚到第一口甜头，不能靠对手降智
-- 「costAndLimit」必须真会卡住主角、制造后续两难
-- 「ch50DeathTrap」必须像毒舌同行一样诚实指出这个脑洞写到 50 章最容易死在哪里`;
+【硬性禁区】
+1. 禁烂俗套路：叮！系统绑定/签到无敌/属性加点、退婚流/三年之期、戒指老爷爷、末日搬空超市、万物血条提示框、营销号腔（“震惊！”“这一刻所有人都愣住了”“命运齿轮”）。
+2. 禁廉价打脸开场：严禁“啪！砸本子/甩契约 → 满堂哄笑 → 主角笑眯眯递茶赔笑 → 反派嫌弃 → 主角心里暗爽”这种微短剧模板！
+3. 禁说明书与黑话：严禁金融/审计/法律/桌游黑话（资包、授信、合约、底价、损益、封泥编号、裂隙方位、冷却期、触发条件、不叠加、锁死通道）。全部用鲜活大白话讲人话！
+4. 禁中夹英：正文与字段里不要无故混入任何英文单词（如 “I 低头”）。
+5. 禁自带书名号：title 字段只写书名本身，不要加《》。
+
+【好故事火花的唯一标准】
+- hook（一句话卖点）：不超过 45 个字，小学生一眼就懂——到底爽在哪、离谱在哪、或者吓人在哪。不要写一堆前置条件！
+- opening200（开场第一幕）：150–220 字的具体画面，直接抛一个让人心里一紧的异常、危机或两难选择，让人忍不住问“接下来怎么办？”。禁止写成故事梗概！
+- ch3Payoff（第 3 章爽点）：写清主角怎么靠狠劲、脑子或真实代价捞到第一口甜头，对手不能是傻子。
+- costAndLimit（核心代价）：只写 **1 条最扎心、一眼能懂的代价**，绝不叠 5 条补丁规则！
+- ch50DeathTrap（50 章防崩提醒）：像真同行一样大白话点出写长了最容易无聊或崩掉的地方。`;
 
 function shuffleLabels(count: number): string[] {
   const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   return Array.from({ length: count }, (_, i) => `方案 ${letters[i] ?? i + 1}`);
 }
 
+export async function generateAiSeeds(
+  provider: ModelProvider,
+  input: {
+    locked?: Partial<SeedTriple>;
+    moodHint?: string;
+    taste?: string;
+  },
+): Promise<SeedTriple> {
+  const kept: string[] = [];
+  if (input.locked?.role?.trim()) kept.push(`- 保留处境：${input.locked.role.trim()}`);
+  if (input.locked?.rule?.trim()) kept.push(`- 保留异变/规则：${input.locked.rule.trim()}`);
+  if (input.locked?.emotion?.trim()) kept.push(`- 保留情绪/爽感：${input.locked.emotion.trim()}`);
+
+  const userPrompt = [
+    "请为网文创作现造 1 组新鲜、接地气、**一眼就有画面和欲望**的灵感种子（每条 12–30 字大白话，严禁金融/审计/桌游黑话，严禁宗门做假账/修炉/太平间这类老梗）：",
+    kept.length > 0 ? `\n【已锁定，请尽量与之反差搭配并原样保留】\n${kept.join("\n")}` : "",
+    input.moodHint?.trim() ? `\n【用户偏好】${input.moodHint.trim()}` : "",
+    input.taste?.trim() ? `\n【品味记忆】${input.taste.slice(0, 1200)}` : "",
+    `\n返回 JSON：{"role":"具体处境或身份","rule":"一句话反常条件/金手指代价（要直白）","emotion":"这书最让人上头的情绪体验"}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const res = await callStructured(
+    provider,
+    "你是脑洞奇大、反感套路和黑话的网文策划。只讲人话，追求具体画面感和真实欲望。",
+    userPrompt,
+    AiSeedsSchema,
+    { temperature: 1.0, maxTokens: 4096, timeoutMs: 90_000 },
+  );
+  return {
+    role: input.locked?.role?.trim() || res.data.role.trim(),
+    rule: input.locked?.rule?.trim() || res.data.rule.trim(),
+    emotion: input.locked?.emotion?.trim() || res.data.emotion.trim(),
+  };
+}
+
 export async function generateSparks(
   store: LibraryStore,
   providers: ModelProvider[],
   input: {
-    seeds: SeedTriple;
+    seeds?: SeedTriple;
+    mode?: "free" | "seeded";
     moodHint?: string;
     feedback?: string;
     countPerModel?: number;
@@ -213,17 +267,35 @@ export async function generateSparks(
   const raceId = randomUUID();
   const count = input.countPerModel ?? (activeProviders.length > 1 ? 2 : 4);
   const blindMode = activeProviders.length > 1;
+  const s = input.seeds ?? { role: "", rule: "", emotion: "" };
+  const hasAnySeed = Boolean(s.role.trim() || s.rule.trim() || s.emotion.trim());
+  const useSeeds = (input.mode ?? (hasAnySeed ? "seeded" : "free")) === "seeded" && hasAnySeed;
+
+  const diversityDirective =
+    count >= 4
+      ? `【强制真差异化】这 ${count} 个火花必须**彻底是 ${count} 本完全不同的书**，严禁换皮复读！至少覆盖不同题材与开局氛围（例如：① 现代都市/现实异变 ② 悬疑惊悚/诡异事件 ③ 奇幻/仙侠/古风江湖 ④ 轻喜脑洞/末世废土或科幻）。职业、场景、第一幕动作、主角性格必须完全不重合！`
+      : `【强制真差异化】这 ${count} 个火花必须是**世界观、职业、开局危机完全不同**的故事，严禁把同一个点子改个名字写两遍！`;
+
+  const seedSection = useSeeds
+    ? [
+        `【参考种子（请从中抓取灵感，但每张卡必须走出不同题材与完全不同的开局危机，严禁所有卡变成同一个职业/同一种开场！）】`,
+        s.role.trim() ? `- 处境/身份：${s.role.trim()}` : "",
+        s.rule.trim() ? `- 异变/限制：${s.rule.trim()}` : "",
+        s.emotion.trim() ? `- 情绪/破局：${s.emotion.trim()}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : `【自由盲摇模式】完全不受固定种子束缚！请自由挑选你认为**当下最抓人、最让人上头**的题材与切入点，直接给出最能打动真实网文读者的点子。`;
 
   const userPrompt = [
-    `请严格基于以下 3 枚硬种子碰撞出 ${count} 个**彼此风格/世界观明显不同**的原创长篇网文故事火花：`,
-    `- 处境/身份种子：${input.seeds.role}`,
-    `- 限制/机制种子：${input.seeds.rule}`,
-    `- 情绪/破局种子：${input.seeds.emotion}`,
+    `请一次性构思 ${count} 个让人看完开场第一幕就想追更的原创长篇网文火花。`,
+    diversityDirective,
+    seedSection,
     input.moodHint?.trim() ? `\n【读者额外口味提示】${input.moodHint.trim()}` : "",
     input.feedback?.trim() ? `\n【上轮吐槽/重摇要求】${input.feedback.trim()}` : "",
     `\n【读者长期品味记忆（taste.md）】\n${taste}`,
     `\n请返回 JSON 对象：{"sparks": [ ...${count} 条 ]}`,
-    `每条包含字段：title(抓人书名), hook(核心反差一句话), opening200(约150-220字具体开场第一幕), ch3Payoff(第3章首次小爽点), costAndLimit(硬限制与代价), ch50DeathTrap(50章最易崩/写水风险), tags(2-3个短标签数组)。`,
+    `每条包含字段：title(书名，不带《》), hook(≤45字大白话一句话卖点), opening200(150-220字具体危机/悬念第一幕，禁递茶哄笑套路), ch3Payoff(第3章爽点，讲人话), costAndLimit(只写1条最扎心的硬代价), ch50DeathTrap(50章最容易无聊或崩盘的点), tags(2-3个短标签数组)。`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -232,10 +304,10 @@ export async function generateSparks(
     activeProviders.map(async (provider) => {
       const res = await callStructured(
         provider,
-        ANTI_CLICHE_RULES,
+        STORY_FIRST_SYSTEM,
         userPrompt,
         SparkBatchSchema,
-        { temperature: provider.temperature ?? 0.95, maxTokens: 8192, timeoutMs: 120_000 },
+        { temperature: provider.temperature ?? 0.98, maxTokens: 8192, timeoutMs: 120_000 },
       );
       return { provider, res };
     }),
@@ -250,13 +322,14 @@ export async function generateSparks(
       for (const item of res.data.sparks) {
         cards.push({
           ...item,
+          title: cleanTitle(item.title),
           tags: item.tags ?? [],
           id: randomUUID(),
           blindLabel: "",
           providerId: provider.id,
           providerName: res.providerName,
           modelName: res.model,
-          seeds: input.seeds,
+          seeds: useSeeds ? s : { role: "", rule: "", emotion: "" },
           createdAt: new Date().toISOString(),
           raceId,
           status: "active",
@@ -292,7 +365,13 @@ export async function generateSparks(
   const history = store.readJsonFile<SparkCard[]>(store.sparksPath, []);
   store.writeJsonFile(store.sparksPath, [...cards, ...history].slice(0, 60));
 
-  return { raceId, seeds: input.seeds, cards, errors, blindMode };
+  return {
+    raceId,
+    seeds: useSeeds ? s : { role: "", rule: "", emotion: "" },
+    cards,
+    errors,
+    blindMode,
+  };
 }
 
 export async function mixSparks(
@@ -305,22 +384,22 @@ export async function mixSparks(
   const taste = store.readTaste().slice(0, 2000);
   const raceId = randomUUID();
   const userPrompt = [
-    `请把以下两张故事火花卡的**最有趣反差与机制**熔炼成 2 个全新、逻辑自洽（而不是生硬拼贴）的长篇网文故事火花：`,
-    `\n【火花 A】${cardA.title}\n- 核心反差：${cardA.hook}\n- 代价限制：${cardA.costAndLimit}\n- 第3章爽点：${cardA.ch3Payoff}`,
-    `\n【火花 B】${cardB.title}\n- 核心反差：${cardB.hook}\n- 代价限制：${cardB.costAndLimit}\n- 第3章爽点：${cardB.ch3Payoff}`,
+    `请把以下两张故事火花卡的**最抓人元素**融合成 2 个全新、逻辑自洽、讲人话的长篇网文故事火花（严禁生硬拼贴、严禁金融/桌游黑话、严禁自带《》）：`,
+    `\n【火花 A】${cleanTitle(cardA.title)}\n- 一句话卖点：${cardA.hook}\n- 核心代价：${cardA.costAndLimit}\n- 第3章爽点：${cardA.ch3Payoff}`,
+    `\n【火花 B】${cleanTitle(cardB.title)}\n- 一句话卖点：${cardB.hook}\n- 核心代价：${cardB.costAndLimit}\n- 第3章爽点：${cardB.ch3Payoff}`,
     note?.trim() ? `\n【导演混搭指令】${note.trim()}` : "",
     `\n【读者品味记忆】\n${taste}`,
-    `\n返回 JSON：{"sparks": [2条]}，字段同：title, hook, opening200, ch3Payoff, costAndLimit, ch50DeathTrap, tags。`,
+    `\n返回 JSON：{"sparks": [2条]}，字段同：title(不带《》), hook(≤45字大白话), opening200(具体危机第一幕), ch3Payoff, costAndLimit(1条硬代价), ch50DeathTrap, tags。`,
   ]
     .filter(Boolean)
     .join("\n");
 
   const res = await callStructured(
     provider,
-    ANTI_CLICHE_RULES,
+    STORY_FIRST_SYSTEM,
     userPrompt,
     SparkBatchSchema,
-    { temperature: 0.9, maxTokens: 8192, timeoutMs: 120_000 },
+    { temperature: 0.92, maxTokens: 8192, timeoutMs: 120_000 },
   );
 
   const mergedSeeds: SeedTriple = {
@@ -331,6 +410,7 @@ export async function mixSparks(
   const labels = shuffleLabels(res.data.sparks.length);
   const cards: SparkCard[] = res.data.sparks.map((item, idx) => ({
     ...item,
+    title: cleanTitle(item.title),
     tags: item.tags ?? [],
     id: randomUUID(),
     blindLabel: `混搭 ${labels[idx] ?? idx + 1}`,
@@ -355,8 +435,9 @@ export function saveLaunchPackToStore(
   spark?: SparkCard,
 ): BookDetail {
   const pack = LaunchPackSchema.parse(rawPack);
+  const cleanBookTitle = cleanTitle(pack.title);
   const book = store.createBook({
-    title: pack.title,
+    title: cleanBookTitle,
     genre: pack.genre,
     styleNotes: pack.styleNotes ?? "",
   });
