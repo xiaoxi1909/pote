@@ -10,6 +10,7 @@ import {
   VOICE_PRESETS,
   analyzeProseRhythm,
   assignSparkAxes,
+  auditChapterFacts,
   auditSparkCard,
   callChat,
   cleanTitle,
@@ -644,6 +645,20 @@ describe("@novelos/core multi-model config & spark seeds", () => {
           });
         } else if (sys.includes("完整一章正文")) {
           content = "周四上午九点四十，老陈把灰色面包车停进民政局后巷第二个车位。副驾上摊着记满时间戳的便签和两部旧手机。他不急着打电话，先把表翻扣在座垫上。".repeat(20);
+        } else if (sys.includes("发稿前最后一道冷眼核查")) {
+          content = JSON.stringify({
+            score: 7,
+            summary: "时间相减算错 8 分钟，其余稳当",
+            issues: [
+              {
+                kind: "time_math",
+                severity: "high",
+                quote: "十点二十到十点五十二那四十分钟",
+                problem: "实际只有 32 分钟",
+                fixHint: "起算点改为十点十二",
+              },
+            ],
+          });
         } else if (sys.includes("严谨的场记速记员")) {
           content = "- 9:38 老陈停进第二个车位\n- 9:50 女方进大厅\n- 10:12 男方敲窗问价";
         } else if (sys.includes("真人口吻连载正文")) {
@@ -740,6 +755,10 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       const rhythm = analyzeProseRhythm("今天礼拜三，biasanya这个钟点该来电话了。他说行。这事儿其实没你想得那么复杂，就是谁先沉不住气谁先掏钱罢了。");
       expect(rhythm.foreignTokens).toContain("biasanya");
       expect(VOICE_PRESETS.street_dry.label).toBe("市井冷幽默");
+
+      const fa = await auditChapterFacts(store, provider, book.slug, ch1.id);
+      expect(fa.score).toBe(7);
+      expect(fa.issues[0]?.kind).toBe("time_math");
     } finally {
       store.closeAll();
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));

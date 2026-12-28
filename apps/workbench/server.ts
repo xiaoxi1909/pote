@@ -5,6 +5,7 @@ import {
   ENTRY_MODE_META,
   LibraryStore,
   PROVIDER_PRESETS,
+  auditChapterFacts,
   auditSparkCard,
   clearAiTraces,
   createBookFromSpark,
@@ -648,7 +649,7 @@ async function handleApi(
     return true;
   }
 
-  // M2 本章导演台: 2-pass chapter draft (skeleton -> cinema polish)
+  // M2 本章导演台: 3-stage de-anchored chapter draft (skeleton -> dry beats -> fresh human voice)
   if (method === "POST" && pathname === "/api/director/draft") {
     const body = await readJsonBody<{
       slug: string;
@@ -663,6 +664,8 @@ async function handleApi(
       };
       authorNote?: string;
       skipPolish?: boolean;
+      voice?: "street_dry" | "plain_spoken" | "crisp_fast";
+      styleSample?: string;
     }>(req);
     const models = loadModelsConfig(store);
     const provider = getProviderForRole(models, "draft") ?? getProviderForRole(models, "spark");
@@ -674,12 +677,28 @@ async function handleApi(
       ...(body.planOverride ? { planOverride: body.planOverride } : {}),
       ...(body.authorNote ? { authorNote: body.authorNote } : {}),
       ...(body.skipPolish !== undefined ? { skipPolish: body.skipPolish } : {}),
+      ...(body.voice ? { voice: body.voice } : {}),
+      ...(body.styleSample ? { styleSample: body.styleSample } : {}),
     });
     sendJson(res, 200, {
       ...result,
       detail: store.getBookDetail(body.slug),
       books: store.listBooks(),
     });
+    return true;
+  }
+
+  // M2 本章导演台: pre-publish fact/math/realism cold audit
+  if (method === "POST" && pathname === "/api/director/audit") {
+    const body = await readJsonBody<{ slug: string; chapterId: string }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "critic") ?? getProviderForRole(models, "ledger") ?? getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先在「模型设置」中配置并启用模型 API Key" });
+      return true;
+    }
+    const audit = await auditChapterFacts(store, provider, body.slug, body.chapterId);
+    sendJson(res, 200, { audit });
     return true;
   }
 

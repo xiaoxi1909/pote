@@ -162,6 +162,52 @@ export interface HumanizeResult {
   model: string;
 }
 
+export interface ChapterFactIssue {
+  kind: "entity_split" | "time_math" | "money_math" | "realism_break" | "dialogue_repeat";
+  severity: "high" | "medium" | "low";
+  quote: string;
+  problem: string;
+  fixHint: string;
+}
+
+export interface ChapterFactAudit {
+  score: number;
+  summary: string;
+  issues: ChapterFactIssue[];
+  auditorName: string;
+  auditorModel: string;
+  checkedAt: string;
+}
+
+const ChapterAuditSchema = z.object({
+  score: z.number().int().min(1).max(10),
+  summary: z.string().min(1).max(500),
+  issues: z
+    .array(
+      z.object({
+        kind: z.enum(["entity_split", "time_math", "money_math", "realism_break", "dialogue_repeat"]),
+        severity: z.enum(["high", "medium", "low"]).optional(),
+        quote: z.string().min(1),
+        problem: z.string().min(1),
+        fixHint: z.string().min(1),
+      }),
+    )
+    .max(8)
+    .default([]),
+});
+
+const FACT_AUDIT_SYSTEM = `你是专门做“发稿前最后一道冷眼核查”的资深审校编辑。你不点评文采、不改作者腔调，只拿放大镜逐字核查 **5 类硬伤**：
+1. entity_split（人物裂变/指代混淆）：同一个人是否被写成了两个人（例如前文男方出来抽烟，后文“又下来一个风衣男”），或前文刚说某人不在场后文突然插话？
+2. time_math（时间线/时长算术）：时间戳是否严格递增？两段时间相减是不是算错了（例如 10:20 到 10:52 是 32 分钟而非 40 分钟）？
+3. money_math（金额/单价算术）：单价×数量、定金+尾款、总价加减是否算对？
+4. realism_break（现实常识/程序/权限穿帮）：现实里不可能成立的手段（例如政务大厅监控对个人手机直播回放、协议离婚与法院调解庭混用、刚离婚半年却自称站了四年）？
+5. dialogue_repeat（重复追问/无效凑字）：同一句台词或同一件事是否无意义地反复问了两三遍？
+
+要求：
+- 每条必须逐字引用原文作为 quote，并给出可直接照改的 fixHint；
+- 真没问题就少报或报空（宁缺毋滥，最多 6 条），给出 8–10 分；
+- 返回严格 JSON：{"score":1-10,"summary":"一句总评","issues":[{"kind":"...","severity":"high|medium|low","quote":"原文","problem":"问题","fixHint":"改法"}]}。`;
+
 const HUMANIZE_SYSTEM = `你是专门把工整 AI 稿重写成“真人口吻连载正文”的定稿老作者。
 核心任务：在不丢失任何关键事实、人物关系、时间线、金额和冲突转折的前提下，彻底打散原本均匀对称的AI句式节奏，用活人的语气、参差的长短句、贴身的主角思绪和自然略糙的对话重新讲一遍这章故事。
 如果提供了【作者个人文风样板】，优先模仿样板的：段落长短分布、句号/逗号节奏、叙述口吻、用词习惯和幽默感（只学写法与节奏，不要搬样板里的情节或人名）。
@@ -365,6 +411,8 @@ export async function draftChapterTwoPass(
     };
     authorNote?: string;
     skipPolish?: boolean;
+    voice?: VoicePresetKey;
+    styleSample?: string;
   } = {},
 ): Promise<TwoPassDraftResult> {
   const detail = store.getBookDetail(slug);
@@ -392,7 +440,7 @@ export async function draftChapterTwoPass(
     formatBundleForPrompt(ctx),
     `\n【本章拍板细纲】\n${effectivePlan}`,
     options.authorNote?.trim() ? `\n【作者补充指示】\n${options.authorNote.trim()}` : "",
-    `\n请写出第 ${chapter.chapter_no} 章完整正文初稿（约 2,400–3,200 字）。`,
+    `\n请写出第 ${chapter.chapter_no} 章完整正文初稿（约 2,400–3,200 字）。全程严格核对人物指代唯一、时间相减与金额加减正确。`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -404,7 +452,7 @@ export async function draftChapterTwoPass(
       { role: "user", content: pass1User },
     ],
     {
-      temperature: 0.78,
+      temperature: 0.76,
       maxTokens: 12288,
       timeoutMs: 150_000,
       label: `M2① 动作与冲突骨架（第 ${chapter.chapter_no} 章）`,
@@ -414,11 +462,41 @@ export async function draftChapterTwoPass(
 
   let polished = skeleton;
   if (!options.skipPolish && skeleton.length > 200) {
+    // A: Upgrade Pass 2 to true de-anchored "beats -> fresh human-voiced prose"
+    // so a single click yields ~30%-AI natural rhythm instead of 80% template prose!
+    const voiceKey: VoicePresetKey =
+      options.voice && options.voice in VOICE_PRESETS ? options.voice : "street_dry";
+    const preset = VOICE_PRESETS[voiceKey];
+    const styleSample = options.styleSample?.trim() ?? "";
+
+    const beatsRes = await callChat(
+      provider,
+      [
+        { role: "system", content: DEANCHOR_BEATS_SYSTEM },
+        {
+          role: "user",
+          content: `请将下面初稿抽离为 10–16 条极简客观事实条目（标注清楚唯一人物名称、精确时间戳与金额，剥离比喻和原句腔调）：\n\n${skeleton}`,
+        },
+      ],
+      {
+        temperature: 0.2,
+        maxTokens: 6144,
+        timeoutMs: 120_000,
+        label: `M2② 去锚定抽事实硬账（第 ${chapter.chapter_no} 章）`,
+      },
+    );
+
+    const factSource = beatsRes.text.trim().length > 80 ? beatsRes.text.trim() : skeleton;
+    const isDeanchored = beatsRes.text.trim().length > 80;
+
     const pass2User = [
       `书名：《${detail.book.title}》 第 ${chapter.chapter_no} 章《${options.planOverride?.title || chapter.title}》`,
-      ctx.tasteText ? `\n【作者品味偏好】\n${ctx.tasteText}` : "",
-      `\n【第一遍初稿（保留全部事实、数字、时间线与转折）】\n${skeleton}`,
-      `\n请做第二遍镜头级润色，直接输出最终正文。`,
+      `\n【目标腔调：${preset.label}】\n${preset.prompt}`,
+      styleSample
+        ? `\n【作者个人文风样板（只学句式长度、标点节奏与口吻，不要抄内容）】\n${styleSample.slice(0, 1800)}`
+        : "",
+      `\n【${isDeanchored ? "本章干货事实清单（没有原句包袱，请完全用新句子和活人口气重新写出完整一章）" : "初稿事实内容"}】\n${factSource}`,
+      `\n全程使用纯正自然的中文（不要夹杂外语单词）。确保同一人物前后不裂变、所有时间差和金额算术严丝合缝。直接输出正文。`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -426,14 +504,14 @@ export async function draftChapterTwoPass(
     const pass2 = await callChat(
       provider,
       [
-        { role: "system", content: POLISH_SYSTEM },
+        { role: "system", content: isDeanchored ? HUMANIZE_SYSTEM : POLISH_SYSTEM },
         { role: "user", content: pass2User },
       ],
       {
-        temperature: 0.72,
+        temperature: 0.8,
         maxTokens: 12288,
         timeoutMs: 150_000,
-        label: `M2② 去味与镜头润色（第 ${chapter.chapter_no} 章）`,
+        label: `M2③ 脱稿重讲成稿（${preset.label} · 第 ${chapter.chapter_no} 章）`,
       },
     );
     if (pass2.text.trim().length > 200) {
@@ -762,5 +840,60 @@ export async function humanizeChapter(
     voice: voiceKey,
     providerName: res.providerName,
     model: res.model,
+  };
+}
+
+export async function auditChapterFacts(
+  store: LibraryStore,
+  provider: ModelProvider,
+  slug: string,
+  chapterId: string,
+): Promise<ChapterFactAudit> {
+  const detail = store.getBookDetail(slug);
+  if (!detail) throw new Error(`Book not found: ${slug}`);
+  const chapter = detail.chapters.find((c) => c.id === chapterId);
+  if (!chapter) throw new Error(`Chapter not found: ${chapterId}`);
+  const text = chapter.content.trim();
+  if (text.length < 60) {
+    throw new Error("本章正文太短，先写完再做事实与算术体检。");
+  }
+
+  const c = detail.contract;
+  const setup = c
+    ? `【核心设定参考】卖点：${c.hook}｜主角弱点/代价：${c.protagonist_flaw}`
+    : "";
+
+  const userPrompt = [
+    `书名：《${detail.book.title}》 第 ${chapter.chapter_no} 章《${chapter.title}》`,
+    setup,
+    `\n【正文（请逐字核查人物指代、时间相减、金额加总、现实常识与重复台词）】\n${text.slice(0, 14000)}`,
+    `\n返回严格 JSON。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const res = await callStructured(
+    provider,
+    FACT_AUDIT_SYSTEM,
+    userPrompt,
+    ChapterAuditSchema,
+    {
+      temperature: 0.15,
+      maxTokens: 12288,
+      timeoutMs: 120_000,
+      label: `M2 发稿前事实与算术体检（第 ${chapter.chapter_no} 章）`,
+    },
+  );
+
+  return {
+    score: res.data.score,
+    summary: res.data.summary,
+    issues: (res.data.issues ?? []).map((it) => ({
+      ...it,
+      severity: it.severity ?? "medium",
+    })),
+    auditorName: res.providerName,
+    auditorModel: res.model,
+    checkedAt: new Date().toISOString(),
   };
 }

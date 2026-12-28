@@ -138,16 +138,33 @@ export function DirectorView(props: DirectorViewProps) {
   const [showSampleBox, setShowSampleBox] = useState(false);
   const [humanizing, setHumanizing] = useState(false);
 
+  // Pre-publish fact & math cold audit
+  const [auditing, setAuditing] = useState(false);
+  const [factAudit, setFactAudit] = useState<{
+    score: number;
+    summary: string;
+    auditorName: string;
+    auditorModel: string;
+    issues: Array<{
+      kind: string;
+      severity: string;
+      quote: string;
+      problem: string;
+      fixHint: string;
+    }>;
+  } | null>(null);
+
   useEffect(() => {
-    const anyBusy = loadingDirs || drafting || rewriting || bookkeeping || humanizing;
+    const anyBusy = loadingDirs || drafting || rewriting || bookkeeping || humanizing || auditing;
     onBusyChange?.(anyBusy);
-  }, [loadingDirs, drafting, rewriting, bookkeeping, humanizing, onBusyChange]);
+  }, [loadingDirs, drafting, rewriting, bookkeeping, humanizing, auditing, onBusyChange]);
 
   // Sync outline fields when switching chapter
   useEffect(() => {
     setDirections([]);
     setRewritePreview(null);
     setSelRange(null);
+    setFactAudit(null);
     setPlanGoal(activePlan?.goal ?? "");
     setPlanConflict(activePlan?.conflict ?? "");
     setPlanTurn(activePlan?.turn ?? "");
@@ -250,6 +267,8 @@ export function DirectorView(props: DirectorViewProps) {
           },
           authorNote: draftNote,
           skipPolish,
+          voice,
+          styleSample: styleSample.trim() || undefined,
         }),
       });
       const data = (await res.json()) as {
@@ -427,6 +446,38 @@ export function DirectorView(props: DirectorViewProps) {
       onNotify((err as Error).message, "error");
     } finally {
       setHumanizing(false);
+      onTraceRefresh();
+    }
+  };
+
+  const handleFactAudit = async () => {
+    if (!selectedSlug || !activeChapter) return;
+    if (chapterContent.trim().length < 60) {
+      onNotify("正文太短，先写完再做事实/算术核查", "error");
+      return;
+    }
+    setAuditing(true);
+    try {
+      if (dirty) onSaveChapter();
+      const res = await fetch("/api/director/audit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: selectedSlug,
+          chapterId: activeChapter.id,
+        }),
+      });
+      const data = (await res.json()) as {
+        audit?: typeof factAudit;
+        error?: string;
+      };
+      if (!res.ok || !data.audit) throw new Error(data.error ?? "事实核查失败");
+      setFactAudit(data.audit);
+      onNotify(`事实体检完成：${data.audit.score}/10（发现 ${data.audit.issues.length} 处）`);
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setAuditing(false);
       onTraceRefresh();
     }
   };
@@ -831,8 +882,8 @@ export function DirectorView(props: DirectorViewProps) {
                       {drafting
                         ? skipPolish
                           ? "生成骨架初稿中…"
-                          : "两遍生成中（骨架→润色）…"
-                        : "② 两遍生成整章正文"}
+                          : "三步脱稿生成中（骨架→硬账→人味）…"
+                        : "② 一键脱稿生成整章"}
                     </button>
                   </div>
                 </div>
@@ -997,13 +1048,22 @@ export function DirectorView(props: DirectorViewProps) {
                     {showSampleBox ? "收起文风样板" : styleSample.trim() ? "已填文风样板 ✓" : "+ 贴我的文风样板"}
                   </button>
                 </div>
-                <button
-                  className="btn btn-sm btn-sage"
-                  disabled={humanizing}
-                  onClick={() => void handleHumanize()}
-                >
-                  {humanizing ? "换腔调重写中…" : "去工整感 · 换人味重写"}
-                </button>
+                <div className="control-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    className="btn btn-sm"
+                    disabled={auditing}
+                    onClick={() => void handleFactAudit()}
+                  >
+                    {auditing ? "核查事实/算术中…" : "发稿前事实体检"}
+                  </button>
+                  <button
+                    className="btn btn-sm btn-sage"
+                    disabled={humanizing}
+                    onClick={() => void handleHumanize()}
+                  >
+                    {humanizing ? "换腔调重写中…" : "去工整感 · 换人味重写"}
+                  </button>
+                </div>
               </div>
               {showSampleBox && (
                 <textarea
@@ -1037,6 +1097,69 @@ export function DirectorView(props: DirectorViewProps) {
                   </span>
                   {rhythm.foreign.length > 0 && (
                     <strong>疑似异语错词：{rhythm.foreign.join("、")}</strong>
+                  )}
+                </div>
+              )}
+
+              {factAudit && (
+                <div
+                  style={{
+                    border: "1px solid var(--border)",
+                    borderRadius: 10,
+                    padding: 10,
+                    background: "var(--surface-muted)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <strong>
+                      事实/算术体检（{factAudit.auditorName} · {factAudit.score}/10）：
+                      <span style={{ fontWeight: 400 }}>{factAudit.summary}</span>
+                    </strong>
+                    <button className="btn btn-sm btn-ghost" onClick={() => setFactAudit(null)}>
+                      收起
+                    </button>
+                  </div>
+                  {factAudit.issues.length === 0 ? (
+                    <div style={{ color: "#2d6a4f" }}>未发现明显的人物裂变、算术错误或现实穿帮，可直接发稿或记账。</div>
+                  ) : (
+                    factAudit.issues.map((it, idx) => {
+                      const labelMap: Record<string, string> = {
+                        entity_split: "人物裂变",
+                        time_math: "时间算术",
+                        money_math: "金额算术",
+                        realism_break: "现实穿帮",
+                        dialogue_repeat: "重复追问",
+                      };
+                      return (
+                        <div
+                          key={idx}
+                          style={{
+                            background: "var(--surface)",
+                            border: "1px solid var(--border)",
+                            borderRadius: 8,
+                            padding: 8,
+                            lineHeight: 1.5,
+                          }}
+                        >
+                          <div>
+                            <span className="badge" style={{ marginRight: 6 }}>
+                              {labelMap[it.kind] ?? it.kind}
+                            </span>
+                            <strong>{it.problem}</strong>
+                          </div>
+                          <div style={{ color: "var(--ink-soft)", marginTop: 2 }}>
+                            原文：「{it.quote}」
+                          </div>
+                          <div style={{ color: "#2d6a4f", marginTop: 2 }}>
+                            ↳ 建议：{it.fixHint}
+                          </div>
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               )}
