@@ -3,18 +3,63 @@ import { z } from "zod";
 import { callStructured, isProviderConfigured, type ModelProvider } from "./ai.js";
 
 // ---------------------------------------------------------------------------
-// Wild Spark Blind-Box v2 ("野火种盲盒 · 分赛道公理引擎")
+// Wild Spark Blind-Box v3 ("野火种盲盒 · 10大情绪底盘 × 3种脑洞引擎")
 //
-// Fixes the 3 root defects found in live testing:
-// 1. Strict genre separation: 都市脑洞 ≠ 玄幻脑洞 ≠ 仙侠修真 (each has its
-//    own creative engine, emotional payoff, and completely separate motif pool).
-// 2. Single-axiom twist (NOT random "noun + superglue + fantasy noun" mashups)
-//    so sparks feel like real novel premises with causal room to grow 100+ ch.
-// 3. Per-slot non-repeating motif dimensions + Critic death lines for:
-//    - 2-second slapstick gags / forced modern-office-in-cultivation jokes
-//    - Same-motif clustering (e.g. 3 "飞升" sparks in one batch)
-//    - Genre drift (e.g. 玄幻脑洞 drifting into 宗门/飞升/渡劫)
+// Synthesized from real serialized benchmark novels:
+//   - 《大荒修仙，一天获得一年修为》 (直给爽感 · 6万在读)
+//   - 《武道通神：功法必生神级词条》 (繁殖型外挂 + 情感债 · 连载5.7万在读)
+//   - 《签到唯一超脱境，你随意，我无敌》 (满级轻蔑反杀 + 永恒信息差 · 7万在读/125万字)
+//
+// Key design:
+// 1. 10 distinct Emotion Engines (far beyond grimdark苦大仇深逆袭!).
+// 2. 3 co-equal Brainhole Modes (繁殖型外挂 / 直给爽感派 / 奇观公理反转) so
+//    the critic stops killing high-demand mass-appeal爽文 hooks as "too simple".
+// 3. Strict taxonomy: 玄幻脑洞 (umbrella) ⊃ 仙侠修真 (subset).
+// 4. Every spark carries a playable Day-1 `firstAction` handle.
 // ---------------------------------------------------------------------------
+
+export interface EmotionEngineOption {
+  key: string;
+  label: string;
+  desire: string;
+}
+
+export const EMOTION_ENGINES: readonly EmotionEngineOption[] = [
+  { key: "underdog_rise", label: "苦难逆袭", desire: "吃过的苦、受过的轻视，每一分都百倍算数，让家人/自己彻底翻身" },
+  { key: "invincible_flex", label: "满级碾压", desire: "别卷了别熬了，受够窝囊气后摊牌无敌，看瞧不起我的人傻眼" },
+  { key: "arbitrage_loot", label: "捡漏暴富", desire: "全场都看走眼扔掉的废品/冷门，我一眼看出天大价值狂赚信息差" },
+  { key: "accidental_god", label: "躺平迪化", desire: "我只想混日子图省事，身边人却越脑补越把我当成绝世高人供着" },
+  { key: "cautious_safe", label: "苟道稳健", desire: "外界血雨腥风，我躲在安全区里稳稳叠满十成底牌，熬死所有强敌" },
+  { key: "puppet_master", label: "幕后操盘", desire: "世界是我的沙盘，暗中放出规则/马甲/传闻，看天下大势力替我打工" },
+  { key: "secret_truth", label: "解谜黑幕", desire: "不对劲！习以为常的规则背后藏着一个让人头皮发麻的真相" },
+  { key: "fierce_protect", label: "护短救赎", desire: "平时嘴毒抠门怕麻烦，但谁敢碰我护着的人就当场掀桌" },
+  { key: "absurd_comedy", label: "搞怪整活", desire: "一本正经用离谱歪理把正经大场面玩崩，爽里带笑让人停不下来" },
+  { key: "rival_chess", label: "宿敌智斗", desire: "旗鼓相当的聪明人互踩底线、互相算计又被迫绑在同一条船上" },
+] as const;
+
+export interface BrainholeModeOption {
+  key: string;
+  label: string;
+  rule: string;
+}
+
+export const BRAINHOLE_MODES: readonly BrainholeModeOption[] = [
+  {
+    key: "generative",
+    label: "繁殖型外挂",
+    rule: "规则极简但能不停生出新花样（每换一门新功法/新物品/新敌人/新职业，就随机或定向诞生一条全新机制/词条/权限），天然耐写 100 万字",
+  },
+  {
+    key: "instant_payoff",
+    label: "直给爽感派",
+    rule: "零理解门槛，书名/一句话就能让普通读者 1 秒懂并暗爽（如稳稳积累、反差暴涨、满级藏拙制造永恒信息差），同时埋好至少 1 个防通胀的多用途或代价钩子",
+  },
+  {
+    key: "axiom_wonder",
+    label: "奇观公理反转",
+    rule: "轻轻拧歪一条人人深信不疑的世界底层常识，画面震撼、记忆点拉满，且必须给出主角第 1 天就能上手占便宜/破局的具体玩法",
+  },
+] as const;
 
 export interface GenreSparkEngine {
   genre: string;
@@ -22,72 +67,54 @@ export interface GenreSparkEngine {
   worldFeel: string;
   notThis: string;
   motifs: readonly string[];
-  axiomLenses: readonly string[];
 }
 
 export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
   都市脑洞: {
     genre: "都市脑洞",
-    corePleasure: "现代生活零门槛代入 + 一条反常识新规则/异变带来的即刻爽感、幽默或细思极恐",
+    corePleasure: "现代生活零门槛代入 + 一条反常识新规则/金手指/信息差带来的即刻爽感、幽默或细思极恐",
     worldFeel: "高楼地铁、手机支付、现代职业、城市夜生活、普通人真实欲望（钱、面子、时间、安全、关系）",
     notThis: "不要写成修仙宗门、异界大陆，也不要强行硬凑不合逻辑的命题作文",
     motifs: [
       "睡眠、梦境与清醒时间",
-      "钱财、账目与运气的真实等价物",
-      "现代人的技能、天赋与隐藏评分",
+      "钱财、账目、投资与运气的真实等价物",
+      "现代职业、技能评级与隐藏词条",
       "社交关系、谎言与好感度的具现",
       "城市折叠空间与夜间异常规矩",
       "科技、算法、数据与现实错位",
       "记忆读写、遗忘代价与旧物回响",
       "灾难预警、避祸选择与命运博弈",
-      "普通职业里的隐藏超凡生态",
-      "动物、植物或城市角落的隐秘秩序",
+      "普通人情里的隐藏超凡生态",
+      "捡漏、二手市场与鉴定错位",
       "情绪、遗憾与执念变成可交换资源",
-      "群体常识里的细微裂痕",
-    ],
-    axiomLenses: [
-      "如果一条人人以为理所当然的现代常识，唯独缺了一块规则拼图",
-      "如果某个抽象的人类代价或收益，突然有了可以直接碰触和交易的实体",
-      "如果主角意外拿到了一个“看起来很鸡肋甚至丢人、但顺着人性一用就炸裂”的小权限",
-      "如果某类日常行为在深夜或特定人群里，其实一直在跟另一套真实规则对接",
-      "如果主角的生存目标与主流社会完全反着来，越违背常识越能赚大钱/活得久",
-      "如果一个微小但无法解释的反常现象，一步步揭开整座城市一直在隐瞒的大秘密",
+      "隐藏大佬与群体常识里的细微裂痕",
     ],
   },
   玄幻脑洞: {
     genre: "玄幻脑洞",
-    corePleasure: "包罗万象的东方/异界奇观 + 力量体系、规则机制、种族血脉、神魔、宗门、王朝、禁区等任一维度的狂野错位与爽赢升级",
-    worldFeel: "玄幻是大类（包含仙侠修真只是其一支）——既可以写宗门、飞升、丹符剑修，也可以写王朝军团、古老神魔、血脉异兽、禁区遗迹、序列职业、深渊海国、天穹裂隙；关键是**同批光谱拉满，绝不要满屏扎堆同一个意象（比如全都在写飞升或测灵碑）**",
-    notThis: "不要把现代职场段子（PPT/罚款/朋友圈/麻将）硬糊上去；不要整批 10 条里有一半都在写同一个题材（如全员飞升）",
+    corePleasure: "包罗万象的东方/异界奇观 + 力量/词条/规则/神魔/宗门/王朝/禁区等任一维度的脑洞与爽赢升级",
+    worldFeel: "玄幻是大类（包含仙侠修真只是其一支）——既可以写宗门、飞升、丹符剑修、武馆练体、家族崛起，也可以写王朝军团、古老神魔、血脉异兽、禁区遗迹、序列职业、深渊海国；同批光谱铺开，别全扎堆同一个意象",
+    notThis: "不要把现代职场段子（PPT/罚款/朋友圈/麻将）硬糊上去；不要整批大半都在重复同一个意象（如全员飞升）",
     motifs: [
-      "力量体系或升级路径的狂野错位",
+      "武道/修炼/功法的词条与规则变异",
+      "时间、寿元、熟练度与逆向积累机制",
       "血脉、图腾、种族与异兽的奇异进化",
       "神明、信仰、香火与祭祀规则的反转",
       "禁区、灾厄生态与诡异遗迹的生存法则",
       "王朝军团、边关战争与王权代价",
-      "宗门、师承或飞升机制的反常真相（同批最多占1-2席）",
-      "天赋、序列、词条与反向副作用",
-      "古器、骸骨、城邦或大陆自身的活物意志",
-      "亡者、英灵、历史残影与时间断层",
+      "宗门、师承、收徒或飞升机制的新鲜玩法（同批最多占1-2席）",
+      "古器、骸骨、废品捡漏与异宝意志",
+      "英灵、历史残影与旧日大能的暗面",
       "黑市、佣兵、异族商路与禁忌贸易",
-      "天灾纪元、太阳/月亮/季节的异界法则",
-      "召唤、契约、共生与反噬机制",
-      "被篡改过的世界真相与创世遗留漏洞",
-    ],
-    axiomLenses: [
-      "把这个世界最崇高、最不容置疑的一条力量/信仰公理，轻轻拧歪一格",
-      "把原本最凶险、人人避之不及的灾厄/污染/废血脉，变成另一种全新的进化阶梯",
-      "揭开神明、王座或历史传说背后一个让人头皮发麻却又自洽的残酷/荒诞真相",
-      "设计一条跟传统“打怪升级”完全反过来的成长方式——代价极有趣、收益极炸裂",
-      "让一个原本死去的宏大存在（巨兽、王朝、神国、古战场）以意想不到的方式继续运转",
-      "让两个完全不相容的异界生态/法则撞到一起，主角恰好站在唯一能两头通吃的缝隙里",
+      "天灾纪元、日月季节的异界法则",
+      "隐世/满级主角与世人认知错位",
     ],
   },
   仙侠修真: {
     genre: "仙侠修真",
     corePleasure: "玄幻之下的专属子分支：求长生、问大道、因果债偿、宗门/散修与仙凡之隔的清冷余韵与烟火诡谲（有仙气、有宿命、有人情冷暖）",
     worldFeel: "山海志怪、古老坊市、散修棚户、宗门古观、剑修红尘、符箓阵道、香火阴神、仙凡界线（不包含西幻骑士/序列职业/异界机械等非修真玄幻元素）",
-    notThis: "不要满嘴现代互联网烂梗（PPT/KPI/打卡/微信），不要跑去写非修真的西幻/序列/巨舰，也不要整批扎堆只写“飞升台/测灵石”——修真还有长生、因果、道心、丹符、散修、山海精怪！",
+    notThis: "不要满嘴现代互联网烂梗（PPT/KPI/打卡/微信），不要跑去写非修真的西幻/序列/巨舰，也不要整批扎堆只写飞升台或测灵石",
     motifs: [
       "长生的真实代价与人性渐失",
       "因果债务、许愿还愿与替死契约",
@@ -98,17 +125,9 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
       "仙凡隔阂与凡人视角下的诡异仙门",
       "剑道、心魔、问心劫里的反常真意",
       "寿元买卖、转世残魂与旧日故人",
-      "被遗忘的小宗门与没落神祇",
+      "没落宗门、护山老祖与薪火传承",
       "借假修真、窃取天机与伪装成仙",
       "天地灵气枯竭或变质后的修仙百态",
-    ],
-    axiomLenses: [
-      "顺着修真者最在乎的“长生/大道/因果”，埋进一个既有仙气又让人心里一凉的反常真相",
-      "让凡人习以为常的一件民俗/生计，在修士眼里其实是截然不同的大道秘法",
-      "让一件修行代价变成人与人之间撕扯不断的恩怨与温情（不是干巴巴的系统数值）",
-      "从一个不起眼的小人物/残缺手艺切入，窥见整个仙界或古史被遮住的暗角",
-      "把“问心/渡心魔/立道誓”变成真正有血有肉、需要用选择去扛的诡异规矩",
-      "让修行界里一条人人都照做的古老仪轨，突然显露出它当初根本不是给人修仙用的",
     ],
   },
   悬疑灵异: {
@@ -117,7 +136,7 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
     worldFeel: "夜班场所、老旧村落、凶宅遗物、民俗禁忌、城市怪谈、档案卷宗",
     notThis: "不要写成无厘头搞笑，也不要只丢一句听不懂的空洞谜语",
     motifs: [
-      "失踪与“多了出来的那个人”",
+      "失踪与多出来的那个人",
       "老宅、祠堂与被篡改的族谱",
       "夜班规则与活人看不见的班表",
       "遗物、旧照片与重复出现的死因",
@@ -126,12 +145,6 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
       "凶案现场不合常理的时间或证物",
       "封闭空间里的猜忌与替身",
     ],
-    axiomLenses: [
-      "99% 都是正常到乏味的日常，只有 1 个物理/逻辑细节根本说不通",
-      "一条用来“保护活人”的老规矩，其实一直在保护另一样东西",
-      "主角越努力按常识自救，越一步步帮真正的幕后存在补全了最后一块拼图",
-      "把大家最害怕的诡异源头，和一个无法割舍的亲人/秘密死死绑在一起",
-    ],
   },
   科幻末世: {
     genre: "科幻末世",
@@ -139,17 +152,12 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
     worldFeel: "避难所、废土车队、轨道空间站、生态穹顶、AI城邦、星舰残骸",
     notThis: "不要套成披着科幻皮的古装宗门",
     motifs: [
-      "人类记忆/意识备份的伦理错位",
+      "人类记忆与意识备份的伦理错位",
       "AI与人类的反向驯化关系",
       "末世稀缺资源的新货币形态",
       "时间异常、信号延迟与跨时代联络",
-      "变异生态与人类退化/异化",
+      "变异生态与人类退化或异化",
       "避难所阶层与谎言维系的文明",
-    ],
-    axiomLenses: [
-      "一项本来为了拯救人类的技术，在运转一百年后长出了意想不到的畸形社会",
-      "幸存者一直死守的铁律，恰恰是把他们锁死在末世里的元凶",
-      "来自遥远未来或深空的极短信号，正在一点点改写当下所有人的选择",
     ],
   },
   历史架空: {
@@ -164,11 +172,6 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
       "皇陵密档、替身皇帝与史官春秋笔",
       "荒年救灾、流民起事与乱世秩序",
     ],
-    axiomLenses: [
-      "一个小人物凭着极扎实的门道或见识，撬动了大人物根本看不懂的死局",
-      "历史上某句轻描淡写的记载，背后的真实内情荒诞又惊人",
-      "用完全合乎古代人情逻辑的方式，把一个看似必死的烂摊子盘活",
-    ],
   },
   轻喜剧日常: {
     genre: "轻喜剧日常",
@@ -180,11 +183,7 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
       "小误会滚成全街围观的大场面",
       "嘴上最抠最损、实际最护短的日常",
       "一本正经干一件极不靠谱的小事",
-      "动物/邻里视角下的奇葩人类观察",
-    ],
-    axiomLenses: [
-      "两个画风完全相反的活宝，偏偏在某件小事上达成了离谱的默契",
-      "主角想极力维持一个体面人设，却天天被最意想不到的细节拆台",
+      "动物与邻里视角下的奇葩人类观察",
     ],
   },
 };
@@ -192,12 +191,14 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
 export interface WildCollision {
   index: number;
   genre: string;
-  /** Motif dimension (also populates `anchor` for UI compatibility & deduplication) */
+  /** Motif dimension (kept as `anchor` for deduplication compatibility) */
   anchor: string;
-  /** Axiom lens (also populates `twist`) */
+  /** Brainhole mode label (e.g. 繁殖型外挂 / 直给爽感派 / 奇观公理反转) */
   twist: string;
-  /** Emotional temperature so a batch isn't 9/9 grimdark */
+  /** One of the 10 Emotion Engines label (e.g. 满级碾压 / 捡漏暴富 / 苦难逆袭) */
   tone: string;
+  emotionDesire: string;
+  brainholeRule: string;
 }
 
 export interface WildSpark {
@@ -205,10 +206,12 @@ export interface WildSpark {
   genre: string;
   spark: string;
   hookLabel: string;
-  /** One crisp playable protagonist handle / Day-1 action (prevents museum-exhibit lore!) */
+  /** One crisp playable protagonist handle / Day-1 action */
   firstAction: string;
-  /** Emotional temperature tag */
+  /** Emotion engine tag (from the 10 Emotion Engines) */
   tone: string;
+  /** Brainhole engine type (繁殖型外挂 / 直给爽感派 / 奇观公理反转) */
+  brainholeType: string;
   anchor: string;
   twist: string;
   freshnessScore: number;
@@ -246,31 +249,41 @@ function resolveEngine(genre: string): GenreSparkEngine {
 
 /**
  * Pure deterministic slot planner:
- * - Strictly separates genre engines (都市脑洞 ≠ 玄幻脑洞 ≠ 仙侠修真!).
- * - Assigns a DIFFERENT motif dimension to each slot of the same genre so
- *   sparks can NEVER cluster on the same trope (like 3 "飞升" cards in a row).
+ * - Strictly honors genre taxonomy (玄幻脑洞 ⊃ 仙侠修真).
+ * - Rotates across all selected Emotion Engines (10 total) & all 3 Brainhole Modes.
+ * - Assigns a distinct motif per slot inside each genre so sparks never cluster.
  */
-const TONE_PALETTE = [
-  "痛快爽赢（主角直接占大便宜、亮手艺、越玩越富）",
-  "轻快奇趣（画面明亮奇妙、带点幽默与新鲜感）",
-  "热血燃感（逆境破局、硬刚强敌、燃点足）",
-  "诡秘悬念（毛骨悚然但逻辑严密、越查越深）",
-  "反差幽默（正经大场面里冒出令人会心一笑的歪理）",
-  "史诗奇观（宏大苍凉、世界格局震撼）",
-] as const;
-
 export function rollWildCollisions(
   genres: string[],
   count = 15,
   avoidAnchors: string[] = [],
+  emotionKeys?: string[],
+  brainholeModeKeys?: string[],
 ): WildCollision[] {
   const activeGenres =
     genres.length > 0 ? genres.filter(Boolean) : ["都市脑洞", "玄幻脑洞"];
+  const selectedEmotions =
+    emotionKeys && emotionKeys.length > 0
+      ? EMOTION_ENGINES.filter(
+          (e) => emotionKeys.includes(e.key) || emotionKeys.includes(e.label),
+        )
+      : [...EMOTION_ENGINES];
+  const activeEmotions =
+    selectedEmotions.length > 0 ? selectedEmotions : [...EMOTION_ENGINES];
+
+  const selectedModes =
+    brainholeModeKeys && brainholeModeKeys.length > 0
+      ? BRAINHOLE_MODES.filter(
+          (m) => brainholeModeKeys.includes(m.key) || brainholeModeKeys.includes(m.label),
+        )
+      : [...BRAINHOLE_MODES];
+  const activeModes =
+    selectedModes.length > 0 ? selectedModes : [...BRAINHOLE_MODES];
+
   const avoidSet = new Set(avoidAnchors.map((a) => a.trim()).filter(Boolean));
   const usedByGenre = new Map<string, Set<string>>();
-  const lensCursor = new Map<string, number>();
-  const shuffledLenses = new Map<string, string[]>();
-  const shuffledTones = shuffle(TONE_PALETTE);
+  const shuffledEmotions = shuffle(activeEmotions);
+  const shuffledModes = shuffle(activeModes);
   const out: WildCollision[] = [];
 
   for (let i = 0; i < count; i++) {
@@ -279,7 +292,6 @@ export function rollWildCollisions(
     const used = usedByGenre.get(engine.genre) ?? new Set<string>();
     usedByGenre.set(engine.genre, used);
 
-    // Prefer motifs not used in this batch AND not seen recently
     const fresh = shuffle(
       engine.motifs.filter((m) => !used.has(m) && !avoidSet.has(m)),
     );
@@ -287,16 +299,18 @@ export function rollWildCollisions(
     const motif = fresh[0] ?? fallback[0] ?? shuffle(engine.motifs)[0]!;
     used.add(motif);
 
-    if (!shuffledLenses.has(engine.genre)) {
-      shuffledLenses.set(engine.genre, shuffle(engine.axiomLenses));
-    }
-    const lenses = shuffledLenses.get(engine.genre)!;
-    const cursor = lensCursor.get(engine.genre) ?? 0;
-    lensCursor.set(engine.genre, cursor + 1);
-    const lens = lenses[cursor % lenses.length]!;
-    const tone = shuffledTones[i % shuffledTones.length]!;
+    const emotion = shuffledEmotions[i % shuffledEmotions.length]!;
+    const mode = shuffledModes[i % shuffledModes.length]!;
 
-    out.push({ index: i, genre: engine.genre, anchor: motif, twist: lens, tone });
+    out.push({
+      index: i,
+      genre: engine.genre,
+      anchor: motif,
+      twist: mode.label,
+      tone: emotion.label,
+      emotionDesire: emotion.desire,
+      brainholeRule: mode.rule,
+    });
   }
   return out;
 }
@@ -327,35 +341,43 @@ const CriticBatchSchema = z.object({
     .min(1),
 });
 
-const DIVERGE_SYSTEM = `你是极懂各大网文赛道区隔与连载可玩性的顶尖脑洞主笔。
-【灵感不是大纲，也不是拼贴段子，更不是冷冰冰的博物馆背景展签！】
-你只写 **1 句 22–52 字的鲜活火种 + 1 句 10–24 字「主角第 1 天就能干嘛」的行动抓手**！
+const DIVERGE_SYSTEM = `你是既懂爆款市场爽点、又懂高口碑奇观创新的金牌网文脑洞主笔。
+【灵感公式 = 明确的情绪底盘（读者图什么） × 脑洞机制（怎么爽/怎么奇） × 零门槛熟悉底盘】
+你只写 **1 句 22–52 字、读完立刻有画面又让人想追看的火种 + 1 句 10–24 字「主角第 1 天就能干嘛」的行动抓手**！
 
-最关键的四大铁律：
-1. **理清包含关系与赛道边界**
-   - 「都市脑洞」：现代都市日常里的反常识规则/能力/异变，零门槛秒懂、有趣或细思极恐；
-   - 「玄幻脑洞」：**大类（包含仙侠修真作为其中一支）**——可以写宗门、飞升、渡劫，**但绝不能只写宗门和飞升**，要同批铺开王朝军团、神明祭祀、血脉异兽、禁区遗迹、序列词条、异界真相、黑市贸易等多维奇观；
-   - 「仙侠修真」：**玄幻之下的子分支**——聚焦长生、大道、因果债、宗门/散修、山海精怪、丹符阵剑、仙凡之隔（不含西幻/序列/非修真玄幻元素，也别塞现代职场烂梗）。
-2. **用词贴合世界质感**：玄幻/仙侠里用“灯油簿 / 燃灯录”而不是汽车味的“油耗账册”；避免现代办公词出戏。
-3. **打破单一揭秘句式 & 暗黑扎堆**：严格按每个槽位分配的【情绪温度】去写！不要满屏都是“世人以为 X，其实 Y”和黑雨/尸身/流血，要让爽快、奇趣、幽默、燃感和诡秘各占席位！
-4. **必须有可玩的行动抓手（firstAction）**：说清主角第 1 章立刻能干的一件具体小事/占便宜/破局动作（例如“提着锤子连夜砸了三座野庙逼神还寿”），绝不交空洞背景板！
+五大铁律：
+1. **忠实执行每条分配到的「情绪底盘」**：
+   - 如果是「满级碾压」，就写出轻松装逼/降维打脸的快感；
+   - 如果是「捡漏暴富」，就写出全场看走眼、我狂赚信息差的暗爽；
+   - 如果是「躺平迪化」，就写出主角只想混日子却被全城误读成绝世大佬的喜感；
+   - 如果是「护短救赎」「苟道稳健」「幕后操盘」「搞怪整活」「宿敌智斗」等，必须真写出那一口专属情绪！
+   **不要把所有情绪都写成苦大仇深或暗黑黑幕！**
+2. **忠实执行每条分配到的「脑洞类型」**：
+   - 「繁殖型外挂」：规则极简，但每换一个新对象（功法/古物/敌人/行业）就能生出一条全新词条/玩法/权限，天然能写 100 万字；
+   - 「直给爽感派」：1 秒就能懂的超直给外挂/反差，爽感立竿见影，同时带一个有趣的多用途或隐藏伏笔；
+   - 「奇观公理反转」：拧歪一条底层常识，画面震撼但不悬浮。
+3. **理清包含关系**：
+   - 「玄幻脑洞」是大类（包含仙侠修真作为其中一支）——可写宗门/飞升/武馆/家族，但同批光谱要铺开（神魔、血脉、王朝、禁区、黑市、词条等）；
+   - 「仙侠修真」是玄幻下的子分支——专注长生、大道、因果、宗门/散修、山海精怪、丹符阵剑（不含西幻骑士/序列/现代职场烂梗）。
+4. **用词贴合时代质感**：玄幻/仙侠用“灯油簿/燃灯录”而不是汽车味的“油耗账册”；少用单一“世人以为X其实Y”复读句式。
+5. **必须有第 1 天可玩的行动抓手（firstAction）**，绝不交空洞背景展签！
 
 返回严格 JSON：{"sparks":[{"index":0,"hookLabel":"3-7字短标签","spark":"22-52字真能开书的脑洞火种","firstAction":"10-24字主角第1天干的具体动作"}]}。`;
 
-const CLICHE_CRITIC_SYSTEM = `你是看过三千本起点/番茄/知乎网文、冷血毒舌的首席筛稿责编。
-你的唯一任务：**把一批 1 句话火种里所有老套、段子化、硬凑、串赛道、背景展签化、或同批撞题的货色无情毙掉！**
+const CLICHE_CRITIC_SYSTEM = `你是看过三千本起点/番茄爆款新书、既懂商业爽感又极其反感垃圾水文的首席筛稿责编。
+【重要纠正】**不要因为一个火种属于“直给爽感派 / 繁殖型金手指 / 满级无敌流”就瞎判它老套！** 真正卖座的网文里，“零门槛爽感+有趣新规则/繁殖性/信息差”就是王道。
 
-五条必杀线（踩中任意一条直接 killed=true，score ≤ 5）：
-1. **段子/强力胶拼贴**：把两个不搭的词硬粘一起只能笑 2 秒、撑不住长篇（如修真打麻将/填PPT/点赞谈条件）；
-2. **命题硬凑 / 逻辑断裂**：前提压根不成立、一眼闻出 AI 在硬凑词语；
-3. **越界/失味**：玄幻包含修真（所以标着「玄幻脑洞」写宗门或飞升**允许**，不许误杀！），但反过来标着「仙侠修真」却写成西幻骑士/序列机械/满嘴现代职场笑话 → 毙！
-4. **同批撞题 / 扎堆单一元素**：如果同批里出现 2 条以上扎堆同一个核心意象（例如连续 3 条都在写飞升、都在写雷劫、都在写测灵石），**只留最绝的那 1 条，其余全部 killed=true 并注明“与第X条撞题”！**
-5. **纯背景展签（不能动笔）**：如果 \`firstAction\` 空泛无力（如“主角开始调查真相”），说明它只是世界观词条、不是可连载的小说火种 → 扣分或毙掉！
+你真正要无情毙掉的是踩中这五条必杀线的废片（score ≤ 5，killed=true）：
+1. **毫无微创新的陈年复印机**：跟烂大街老书一模一样、连半点新规则/新切口/新反差都没有；
+2. **段子/强力胶拼贴**：把两个不搭的词硬粘一起只能笑 2 秒、撑不住长篇（如修真打麻将/填PPT/点赞谈条件）；
+3. **命题硬凑 / 逻辑断裂**：前提不成立，一眼闻出 AI 在硬凑词语；
+4. **越界失味 & 同批撞题**：玄幻允许宗门/飞升（不许误杀！），但仙侠修真混入非修真西幻/现代职场梗 → 毙；同批超过 2 条扎堆同一个核心意象（如连续多条飞升/雷劫/同一个外挂）→ 只留最强 1 条！
+5. **纯背景展签（不能动笔）**：\`firstAction\` 空泛无力、没有主角第一天能占便宜/破局的具体动作 → 扣分或毙掉！
 
 评分标准：
-- 1–5 分：killed=true（毙掉，宁缺毋滥，通常毙掉 35%–55%）
-- 6–7 分：勉强可看，有点味道
-- 8–10 分：真正好玩、画面鲜活、主角第 1 天动作带劲、且明显能顺着规则越滚越大的长篇火种！
+- 1–5 分：killed=true（毙掉，通常筛掉 30%–50% 真废片，别误杀直给好爽文！）
+- 6–7 分：能打、有明确读者群
+- 8–10 分：情绪狠、机制好懂且耐写（或奇观震撼+可玩性强），一看就能冲榜单！
 verdict 用一句直白毒舌人话（≤24 字）。确保输入的每个 index 都有对应评价。
 返回严格 JSON：{"reviews":[{"index":0,"freshnessScore":7,"killed":false,"verdict":"..."}]}。`;
 
@@ -365,6 +387,8 @@ export async function generateWildSparks(
     genres: string[];
     count?: number;
     avoidAnchors?: string[];
+    emotionKeys?: string[];
+    brainholeModes?: string[];
     moodHint?: string;
   },
 ): Promise<WildSparkResult> {
@@ -373,29 +397,43 @@ export async function generateWildSparks(
   }
 
   const count = Math.min(18, Math.max(6, options.count ?? 15));
-  const collisions = rollWildCollisions(options.genres, count, options.avoidAnchors ?? []);
+  const collisions = rollWildCollisions(
+    options.genres,
+    count,
+    options.avoidAnchors ?? [],
+    options.emotionKeys,
+    options.brainholeModes,
+  );
 
-  // Include explicit per-genre guidecards so the model deeply respects 都市脑洞 vs 玄幻脑洞 vs 仙侠修真!
   const uniqueGenres = [...new Set(collisions.map((c) => c.genre))];
   const engineGuide = uniqueGenres
     .map((g) => {
       const e = resolveEngine(g);
-      return `【${e.genre}】核心快感：${e.corePleasure}｜舞台质感：${e.worldFeel}｜切忌：${e.notThis}`;
+      return `【${e.genre}】核心快感：${e.corePleasure}｜舞台：${e.worldFeel}｜切忌：${e.notThis}`;
     })
     .join("\n");
 
   const slotLines = collisions
     .map(
       (c) =>
-        `[${c.index}] 赛道=${c.genre} ｜ 温度=${c.tone} ｜ 母题=${c.anchor} ｜ 切口=${c.twist}`,
+        `[${c.index}] 赛道=${c.genre} ｜ 情绪底盘=${c.tone}（${c.emotionDesire}） ｜ 脑洞类型=${c.twist} ｜ 母题=${c.anchor}`,
     )
     .join("\n");
 
+  const modeLegend = [...new Set(collisions.map((c) => c.twist))]
+    .map((label) => {
+      const found = BRAINHOLE_MODES.find((m) => m.label === label);
+      return found ? `- ${found.label}：${found.rule}` : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+
   const divergePrompt = [
-    `以下是本次勾选的赛道边界（各赛道味道必须截然不同，绝不串味）：\n${engineGuide}`,
-    `\n请严格按下方 ${collisions.length} 个互不撞题的槽位，各自写 1 条 **22–52 字、能真正长成一本好小说（而不是 2 秒段子）** 的超短火种，并配上 1 句主角第 1 天就能动手的 \`firstAction\`：\n${slotLines}`,
+    `【赛道边界】\n${engineGuide}`,
+    `\n【三类脑洞引擎说明】\n${modeLegend}`,
+    `\n请严格按下方 ${collisions.length} 个槽位，各写 1 条 **22–52 字、能真正长成卖座连载小说** 的火种 + \`firstAction\`（第 1 天动作）：\n${slotLines}`,
     options.moodHint?.trim() ? `\n【作者口味提示】${options.moodHint.trim()}` : "",
-    `\n返回严格 JSON：{"sparks":[...${collisions.length}条]}。注意：不要满批套用“世人以为X其实Y”的同一句式！`,
+    `\n返回严格 JSON：{"sparks":[...${collisions.length}条]}。`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -409,7 +447,7 @@ export async function generateWildSparks(
       temperature: 0.84,
       maxTokens: 12288,
       timeoutMs: 120_000,
-      label: `野火种盲盒 ① 分赛道多温度发散（${uniqueGenres.join("/")} · ${collisions.length}槽）`,
+      label: `野火种盲盒 ① 10大情绪×3种脑洞发散（${uniqueGenres.join("/")} · ${collisions.length}槽）`,
     },
   );
 
@@ -432,14 +470,14 @@ export async function generateWildSparks(
   }
 
   const criticPrompt = [
-    `以下是刚生成的 ${aligned.length} 条分赛道超短火种，请按五条必杀线（段子硬拼 / 逻辑断裂 / 越界失味 / 同批撞题 / 纯背景展签无行动抓手）无情筛稿：`,
+    `以下是刚生成的 ${aligned.length} 条火种（混合了「繁殖型外挂」「直给爽感派」「奇观公理反转」与不同情绪底盘），请按五条必杀线冷血筛稿：`,
     aligned
       .map(
         (a) =>
-          `[${a.index}]（${a.genre} · ${a.tone.split("（")[0]}）${a.hookLabel}：${a.spark} ｜ 第1天动作：${a.firstAction}`,
+          `[${a.index}]（${a.genre} · ${a.tone} · ${a.twist}）${a.hookLabel}：${a.spark} ｜ 第1天动作：${a.firstAction}`,
       )
       .join("\n"),
-    `\n请按 index 逐条返回严格 JSON：{"reviews":[...]}。记住：玄幻脑洞包含修真（宗门/飞升允许，不许误杀）；但仙侠修真不得混入非修真西幻/现代职场梗；任何同批扎堆同一个意象（如连续多条飞升/雷劫）只留最强 1 条！`,
+    `\n请按 index 逐条返回严格 JSON：{"reviews":[...]}。切记：直给爽感/繁殖外挂只要有新鲜微创新与清晰情绪就该高分保留，别误杀爆款苗子！`,
   ].join("\n");
 
   const criticRes = await callStructured(
@@ -451,7 +489,7 @@ export async function generateWildSparks(
       temperature: 0.15,
       maxTokens: 8192,
       timeoutMs: 90_000,
-      label: `野火种盲盒 ② 毒舌责编筛老梗/查撞题/查可玩性（${aligned.length}条）`,
+      label: `野火种盲盒 ② 商业+创新双标筛稿（${aligned.length}条）`,
     },
   );
 
@@ -466,7 +504,8 @@ export async function generateWildSparks(
       hookLabel: a.hookLabel,
       spark: a.spark,
       firstAction: a.firstAction,
-      tone: a.tone.split("（")[0] ?? a.tone,
+      tone: a.tone,
+      brainholeType: a.twist,
       anchor: a.anchor,
       twist: a.twist,
       freshnessScore: score,

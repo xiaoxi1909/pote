@@ -296,6 +296,8 @@ async function handleApi(
       genres?: string[];
       count?: number;
       avoidAnchors?: string[];
+      emotionKeys?: string[];
+      brainholeModes?: string[];
       moodHint?: string;
     }>(req);
     const models = loadModelsConfig(store);
@@ -308,6 +310,8 @@ async function handleApi(
       genres: body.genres ?? ["都市脑洞", "玄幻脑洞"],
       ...(body.count ? { count: body.count } : {}),
       ...(body.avoidAnchors ? { avoidAnchors: body.avoidAnchors } : {}),
+      ...(body.emotionKeys ? { emotionKeys: body.emotionKeys } : {}),
+      ...(body.brainholeModes ? { brainholeModes: body.brainholeModes } : {}),
       ...(body.moodHint ? { moodHint: body.moodHint } : {}),
     });
     sendJson(res, 200, result);

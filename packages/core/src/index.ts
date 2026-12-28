@@ -146,11 +146,15 @@ export type {
 } from "./refract.js";
 
 export {
+  BRAINHOLE_MODES,
+  EMOTION_ENGINES,
   GENRE_SPARK_ENGINES,
   generateWildSparks,
   rollWildCollisions,
 } from "./wildsparks.js";
 export type {
+  BrainholeModeOption,
+  EmotionEngineOption,
   GenreSparkEngine,
   WildCollision,
   WildSpark,

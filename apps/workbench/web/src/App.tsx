@@ -138,6 +138,35 @@ export function App() {
   const selectedGenreStr = selectedGenres.join("、");
   const [skipTaste, setSkipTaste] = useState(true);
   const [moodHint, setMoodHint] = useState("");
+  const EMOTION_OPTIONS = [
+    "苦难逆袭",
+    "满级碾压",
+    "捡漏暴富",
+    "躺平迪化",
+    "苟道稳健",
+    "幕后操盘",
+    "解谜黑幕",
+    "护短救赎",
+    "搞怪整活",
+    "宿敌智斗",
+  ] as const;
+  const BRAINHOLE_MODE_OPTIONS = [
+    "繁殖型外挂",
+    "直给爽感派",
+    "奇观公理反转",
+  ] as const;
+  const [selectedEmotions, setSelectedEmotions] = useState<string[]>([]);
+  const [selectedBrainholeModes, setSelectedBrainholeModes] = useState<string[]>([]);
+  const toggleEmotion = (em: string) => {
+    setSelectedEmotions((prev) =>
+      prev.includes(em) ? prev.filter((x) => x !== em) : [...prev, em],
+    );
+  };
+  const toggleBrainholeMode = (bm: string) => {
+    setSelectedBrainholeModes((prev) =>
+      prev.includes(bm) ? prev.filter((x) => x !== bm) : [...prev, bm],
+    );
+  };
   const [wildBusy, setWildBusy] = useState(false);
   const [wildResult, setWildResult] = useState<{
     fresh: Array<{
@@ -147,6 +176,7 @@ export function App() {
       spark: string;
       firstAction: string;
       tone: string;
+      brainholeType?: string;
       anchor: string;
       twist: string;
       freshnessScore: number;
@@ -160,6 +190,7 @@ export function App() {
       spark: string;
       firstAction: string;
       tone: string;
+      brainholeType?: string;
       anchor: string;
       twist: string;
       freshnessScore: number;
@@ -589,8 +620,10 @@ export function App() {
         method: "POST",
         body: JSON.stringify({
           genres: selectedGenres.length > 0 ? selectedGenres : ["都市脑洞", "玄幻脑洞"],
-          count: 16,
+          count: 15,
           avoidAnchors: seenWildAnchors.slice(-36),
+          ...(selectedEmotions.length > 0 ? { emotionKeys: selectedEmotions } : {}),
+          ...(selectedBrainholeModes.length > 0 ? { brainholeModes: selectedBrainholeModes } : {}),
           moodHint: extraMood ?? moodHint,
         }),
       });
@@ -1405,11 +1438,68 @@ export function App() {
                 <input
                   className="input"
                   style={{ flex: 1, minWidth: 180, fontSize: 12.5, padding: "5px 10px" }}
-                  placeholder="可选味道（如：沙雕爆笑 / 细思极恐 / 邪门爽）"
+                  placeholder="可选味道（如：轻松不憋屈 / 节奏飞快 / 烟火气浓）"
                   value={moodHint}
                   onChange={(e) => setMoodHint(e.target.value)}
                 />
               </div>
+
+              <details style={{ marginTop: 8 }}>
+                <summary style={{ fontSize: 12, color: "var(--ink-faint)", cursor: "pointer" }}>
+                  筛选情绪底盘（10 大类，不选则全轮转）& 脑洞引擎（3 大类，不选则混出）
+                  {(selectedEmotions.length > 0 || selectedBrainholeModes.length > 0) && (
+                    <span style={{ color: "var(--accent)", marginLeft: 6, fontWeight: 600 }}>
+                      · 已选 {selectedEmotions.length} 情绪 / {selectedBrainholeModes.length} 脑洞
+                    </span>
+                  )}
+                </summary>
+                <div style={{ marginTop: 8, display: "grid", gap: 6 }}>
+                  <div className="control-row" style={{ gap: 5, flexWrap: "wrap", alignItems: "center" }}>
+                    <span style={{ fontSize: 11.5, color: "var(--ink-soft)", fontWeight: 600 }}>情绪底盘：</span>
+                    {EMOTION_OPTIONS.map((em) => {
+                      const active = selectedEmotions.includes(em);
+                      return (
+                        <button
+                          key={em}
+                          type="button"
+                          className="chip"
+                          style={
+                            active
+                              ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)" }
+                              : { fontSize: 11.5 }
+                          }
+                          onClick={() => toggleEmotion(em)}
+                        >
+                          {active ? "✓ " : ""}
+                          {em}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="control-row" style={{ gap: 5, flexWrap: "wrap", alignItems: "center" }}>
+                    <span style={{ fontSize: 11.5, color: "var(--ink-soft)", fontWeight: 600 }}>脑洞类型：</span>
+                    {BRAINHOLE_MODE_OPTIONS.map((bm) => {
+                      const active = selectedBrainholeModes.includes(bm);
+                      return (
+                        <button
+                          key={bm}
+                          type="button"
+                          className="chip"
+                          style={
+                            active
+                              ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)" }
+                              : { fontSize: 11.5 }
+                          }
+                          onClick={() => toggleBrainholeMode(bm)}
+                        >
+                          {active ? "✓ " : ""}
+                          {bm}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </details>
 
               {wildResult && (
                 <div style={{ marginTop: 14 }}>
@@ -1444,7 +1534,10 @@ export function App() {
                         <div className="row-between" style={{ gap: 6 }}>
                           <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                             <span className="badge">{w.genre}</span>
-                            {w.tone && <span className="badge">{w.tone}</span>}
+                            {w.tone && <span className="badge amber">{w.tone}</span>}
+                            {(w.brainholeType || w.twist) && (
+                              <span className="badge">{w.brainholeType || w.twist}</span>
+                            )}
                             <strong style={{ fontSize: 13 }}>{w.hookLabel}</strong>
                           </div>
                           <span
