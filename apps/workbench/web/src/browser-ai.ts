@@ -1,4 +1,5 @@
 import type {
+  AiTraceEntry,
   DistillResult,
   DistilledTension,
   EntryMode,
@@ -9,6 +10,25 @@ import type {
   SparkAxes,
   SparkCard,
 } from "./types";
+
+const browserTraces: AiTraceEntry[] = [];
+export function listBrowserTraces(): AiTraceEntry[] {
+  return [...browserTraces];
+}
+export function clearBrowserTraces(): void {
+  browserTraces.length = 0;
+}
+function inferBrowserLabel(system: string, user: string): string {
+  if (system.includes("连通性测试")) return "连通性测试";
+  if (system.includes("去字面蒸馏")) return "① 去字面蒸馏";
+  if (system.includes("故事孵化器")) return "② 孵化故事活籽";
+  if (system.includes("threeGates")) return "③ 扩写完整提案";
+  if (system.includes("审稿编辑")) return "独立冷眼体检";
+  if (user.includes("精准修补")) return "按挑刺修补卡片";
+  if (user.includes("融合成")) return "混搭火花卡";
+  if (user.includes("最小开书包")) return "组装开书包";
+  return "AI 调用（直连）";
+}
 
 const KEYS_STORAGE = "novelos_browser_keys_v1";
 const MODE_STORAGE = "novelos_direct_mode_v1";
@@ -109,6 +129,32 @@ async function browserChat(
   if (options.jsonMode) body.response_format = { type: "json_object" };
 
   const started = Date.now();
+  let endpointHost = endpoint;
+  try {
+    endpointHost = new URL(endpoint).host;
+  } catch {
+    // keep raw
+  }
+  const sysText = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const usrText = messages.filter((m) => m.role !== "system").map((m) => m.content).join("\n\n");
+  const trace: AiTraceEntry = {
+    id: makeId(),
+    startedAt: new Date(started).toISOString(),
+    startedMs: started,
+    status: "running",
+    label: inferBrowserLabel(sysText, usrText),
+    providerName: provider.name,
+    model: provider.model.trim(),
+    endpointHost,
+    temperature: options.temperature ?? provider.temperature ?? 0.9,
+    ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}),
+    jsonMode: Boolean(options.jsonMode),
+    systemPrompt: sysText.slice(0, 6000),
+    userPrompt: usrText.slice(0, 8000),
+  };
+  browserTraces.unshift(trace);
+  if (browserTraces.length > 50) browserTraces.length = 50;
+
   let res: Response;
   try {
     res = await fetch(endpoint, {
@@ -117,9 +163,14 @@ async function browserChat(
       body: JSON.stringify(body),
     });
   } catch (err) {
-    throw new Error(
+    const wrapped = new Error(
       `浏览器直连 ${endpoint} 失败（通常是目标服务商未开启 CORS 跨域或网络不可达）：${(err as Error).message}。你也可以切到本地运行（git pull 后 npm start）。`,
     );
+    trace.status = "error";
+    trace.finishedAt = new Date().toISOString();
+    trace.durationMs = Date.now() - started;
+    trace.error = wrapped.message;
+    throw wrapped;
   }
 
   const rawText = await res.text();
@@ -131,24 +182,62 @@ async function browserChat(
     } catch {
       // keep raw
     }
-    throw new Error(`HTTP ${res.status}（${provider.model}）：${detail}`);
+    const err = new Error(`HTTP ${res.status}（${provider.model}）：${detail}`);
+    trace.status = "error";
+    trace.finishedAt = new Date().toISOString();
+    trace.durationMs = Date.now() - started;
+    trace.error = err.message;
+    throw err;
   }
 
   const data = JSON.parse(rawText) as {
-    choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+    choices?: Array<{
+      finish_reason?: string | null;
+      message?: {
+        content?: string | Array<{ text?: string }>;
+        reasoning_content?: string | null;
+        reasoning?: string | null;
+      };
+    }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
     model?: string;
   };
-  const rawContent = data.choices?.[0]?.message?.content;
+  const choice = data.choices?.[0];
+  const rawReasoning = choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? "";
+  const reasoning = typeof rawReasoning === "string" ? rawReasoning.trim() : "";
+  if (reasoning) trace.reasoning = reasoning.slice(0, 12_000);
+  if (choice?.finish_reason) trace.finishReason = choice.finish_reason;
+  if (data.model) trace.model = data.model;
+  if (data.usage) {
+    trace.usage = {
+      ...(typeof data.usage.prompt_tokens === "number" ? { promptTokens: data.usage.prompt_tokens } : {}),
+      ...(typeof data.usage.completion_tokens === "number" ? { completionTokens: data.usage.completion_tokens } : {}),
+      ...(typeof data.usage.total_tokens === "number" ? { totalTokens: data.usage.total_tokens } : {}),
+    };
+  }
+  const rawContent = choice?.message?.content;
   const text =
     typeof rawContent === "string"
       ? rawContent
       : Array.isArray(rawContent)
         ? rawContent.map((x) => x.text ?? "").join("")
         : "";
-  if (!text.trim()) throw new Error(`模型「${provider.name}」返回了空内容`);
+  if (!text.trim()) {
+    const err = new Error(`模型「${provider.name}」返回了空内容`);
+    trace.status = "error";
+    trace.finishedAt = new Date().toISOString();
+    trace.durationMs = Date.now() - started;
+    trace.error = err.message;
+    throw err;
+  }
+  const latencyMs = Date.now() - started;
+  trace.status = "ok";
+  trace.finishedAt = new Date().toISOString();
+  trace.durationMs = latencyMs;
+  trace.output = text.trim().slice(0, 10_000);
   return {
     text: text.trim(),
-    latencyMs: Date.now() - started,
+    latencyMs,
     model: data.model ?? provider.model,
   };
 }

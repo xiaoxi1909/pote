@@ -223,6 +223,71 @@ export interface ChatResult {
   latencyMs: number;
   model: string;
   providerName: string;
+  reasoning?: string;
+}
+
+export interface AiTraceEntry {
+  id: string;
+  startedAt: string;
+  startedMs: number;
+  finishedAt?: string;
+  durationMs?: number;
+  status: "running" | "ok" | "error";
+  label: string;
+  providerName: string;
+  model: string;
+  endpointHost: string;
+  temperature?: number;
+  maxTokens?: number;
+  jsonMode?: boolean;
+  systemPrompt: string;
+  userPrompt: string;
+  reasoning?: string;
+  output?: string;
+  finishReason?: string;
+  usage?: {
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+  };
+  error?: string;
+}
+
+const MAX_TRACES = 50;
+const aiTraces: AiTraceEntry[] = [];
+
+function capText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, max)}\n…（已截断，总长 ${text.length} 字）`;
+}
+
+function inferStepLabel(system: string, user: string): string {
+  if (system.includes("连通性测试")) return "连通性测试";
+  if (system.includes("去字面蒸馏")) return "① 去字面蒸馏";
+  if (system.includes("故事孵化器")) return "② 孵化故事活籽";
+  if (system.includes("经得起 50–100 章考验")) return "③ 扩写完整提案";
+  if (system.includes("故事策展人")) return "发散内核（Stage 1）";
+  if (system.includes("审稿编辑")) return "独立冷眼体检";
+  if (user.includes("精准手术修补")) return "按挑刺修补卡片";
+  if (user.includes("熔炼成") || user.includes("融合成")) return "混搭火花卡";
+  if (system.includes("策划总编") && user.includes("最小开书包")) return "组装开书包";
+  if (system.includes("网文策划主编")) return "扩写提案（Stage 2）";
+  return "AI 调用";
+}
+
+function pushTrace(entry: AiTraceEntry): void {
+  aiTraces.unshift(entry);
+  if (aiTraces.length > MAX_TRACES) {
+    aiTraces.length = MAX_TRACES;
+  }
+}
+
+export function listAiTraces(limit = 40): AiTraceEntry[] {
+  return aiTraces.slice(0, Math.max(1, Math.min(MAX_TRACES, limit)));
+}
+
+export function clearAiTraces(): void {
+  aiTraces.length = 0;
 }
 
 export async function callChat(
@@ -234,6 +299,7 @@ export async function callChat(
     timeoutMs?: number;
     jsonMode?: boolean;
     sessionId?: string;
+    label?: string;
   } = {},
 ): Promise<ChatResult> {
   if (!isProviderConfigured(provider)) {
@@ -243,12 +309,44 @@ export async function callChat(
   }
 
   const endpoint = getChatEndpoint(provider.baseUrl);
+  let endpointHost = endpoint;
+  try {
+    endpointHost = new URL(endpoint).host;
+  } catch {
+    // keep raw string
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(
     () => controller.abort(),
     options.timeoutMs ?? 60_000,
   );
   const started = Date.now();
+  const systemText = messages
+    .filter((m) => m.role === "system")
+    .map((m) => m.content)
+    .join("\n\n");
+  const userText = messages
+    .filter((m) => m.role !== "system")
+    .map((m) => (m.role === "assistant" ? `[assistant]\n${m.content}` : m.content))
+    .join("\n\n");
+
+  const trace: AiTraceEntry = {
+    id: randomUUID(),
+    startedAt: new Date(started).toISOString(),
+    startedMs: started,
+    status: "running",
+    label: options.label || inferStepLabel(systemText, userText),
+    providerName: provider.name,
+    model: provider.model,
+    endpointHost,
+    temperature: options.temperature ?? provider.temperature ?? 0.9,
+    ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}),
+    jsonMode: Boolean(options.jsonMode),
+    systemPrompt: capText(systemText, 6000),
+    userPrompt: capText(userText, 8000),
+  };
+  pushTrace(trace);
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -316,6 +414,9 @@ export async function callChat(
       model?: string;
     };
     const choice = data.choices?.[0];
+    const rawReasoning =
+      choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? "";
+    const reasoning = typeof rawReasoning === "string" ? rawReasoning.trim() : "";
     const rawContent = choice?.message?.content;
     const text =
       typeof rawContent === "string"
@@ -323,12 +424,26 @@ export async function callChat(
         : Array.isArray(rawContent)
           ? rawContent.map((part) => part.text ?? "").join("")
           : "";
+
+    if (reasoning) trace.reasoning = capText(reasoning, 12_000);
+    if (choice?.finish_reason) trace.finishReason = choice.finish_reason;
+    if (data.model) trace.model = data.model;
+    if (data.usage) {
+      trace.usage = {
+        ...(typeof data.usage.prompt_tokens === "number"
+          ? { promptTokens: data.usage.prompt_tokens }
+          : {}),
+        ...(typeof data.usage.completion_tokens === "number"
+          ? { completionTokens: data.usage.completion_tokens }
+          : {}),
+        ...(typeof data.usage.total_tokens === "number"
+          ? { totalTokens: data.usage.total_tokens }
+          : {}),
+      };
+    }
+
     if (!text.trim()) {
-      const reasoningLen = (
-        choice?.message?.reasoning_content ??
-        choice?.message?.reasoning ??
-        ""
-      ).length;
+      const reasoningLen = reasoning.length;
       const finishReason = choice?.finish_reason ?? "unknown";
       const outTokens = data.usage?.completion_tokens ?? "?";
       const hint =
@@ -343,18 +458,33 @@ export async function callChat(
         `模型「${provider.name}」返回了空内容（finish_reason=${finishReason}, completion_tokens=${outTokens}, reasoning_chars=${reasoningLen}；${hint}）。`,
       );
     }
+
+    const durationMs = Date.now() - started;
+    trace.status = "ok";
+    trace.finishedAt = new Date().toISOString();
+    trace.durationMs = durationMs;
+    trace.output = capText(text.trim(), 10_000);
+
     return {
       text: text.trim(),
-      latencyMs: Date.now() - started,
+      latencyMs: durationMs,
       model: data.model ?? provider.model,
       providerName: provider.name,
+      ...(reasoning ? { reasoning } : {}),
     };
   } catch (err) {
+    const durationMs = Date.now() - started;
+    trace.status = "error";
+    trace.finishedAt = new Date().toISOString();
+    trace.durationMs = durationMs;
     if ((err as Error).name === "AbortError") {
-      throw new Error(
+      const timeoutErr = new Error(
         `调用 ${provider.name} 超时（>${Math.round((options.timeoutMs ?? 60_000) / 1000)}s）。`,
       );
+      trace.error = timeoutErr.message;
+      throw timeoutErr;
     }
+    trace.error = (err as Error)?.message ?? String(err);
     throw err;
   } finally {
     clearTimeout(timeout);

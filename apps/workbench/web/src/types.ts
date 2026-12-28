@@ -212,6 +212,33 @@ export interface BookDetail {
   }>;
 }
 
+export interface AiTraceEntry {
+  id: string;
+  startedAt: string;
+  startedMs: number;
+  finishedAt?: string;
+  durationMs?: number;
+  status: "running" | "ok" | "error";
+  label: string;
+  providerName: string;
+  model: string;
+  endpointHost: string;
+  temperature?: number;
+  maxTokens?: number;
+  jsonMode?: boolean;
+  systemPrompt: string;
+  userPrompt: string;
+  reasoning?: string;
+  output?: string;
+  finishReason?: string;
+  usage?: {
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+  };
+  error?: string;
+}
+
 export interface AppStatePayload {
   libraryDir: string;
   models: PublicModelsConfig;

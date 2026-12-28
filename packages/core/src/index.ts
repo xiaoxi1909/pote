@@ -60,10 +60,12 @@ export {
   PROVIDER_PRESETS,
   callChat,
   callStructured,
+  clearAiTraces,
   extractJsonBlock,
   getChatEndpoint,
   getProviderForRole,
   isProviderConfigured,
+  listAiTraces,
   loadModelsConfig,
   maskKey,
   saveModelsConfig,
@@ -71,6 +73,7 @@ export {
   toPublicModelsConfig,
 } from "./ai.js";
 export type {
+  AiTraceEntry,
   ChatResult,
   ModelProvider,
   ModelRole,

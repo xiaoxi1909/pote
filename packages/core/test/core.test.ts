@@ -9,7 +9,9 @@ import {
   TABLE_NAMES,
   assignSparkAxes,
   auditSparkCard,
+  callChat,
   cleanTitle,
+  clearAiTraces,
   distillFragment,
   extractJsonBlock,
   findNounLeaks,
@@ -17,6 +19,7 @@ import {
   getChatEndpoint,
   getSchemaVersion,
   growSparkSeed,
+  listAiTraces,
   listTables,
   loadModelsConfig,
   maskKey,
@@ -504,6 +507,68 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(grown.entryMode).toBe("refract");
     } finally {
       store.closeAll();
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    }
+  });
+
+  it("records transparent AI execution traces with reasoning_content and zero API key leakage", async () => {
+    clearAiTraces();
+    const secretKey = "sk-secret-do-not-log-999999";
+
+    const mockServer = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          model: "deepseek-v4.1-flash",
+          usage: { prompt_tokens: 42, completion_tokens: 88, total_tokens: 130 },
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                reasoning_content: "先确认用户意图，再输出测试确认。",
+                content: "连接成功",
+              },
+            },
+          ],
+        }),
+      );
+    });
+
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+    const addr = mockServer.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+
+    try {
+      await callChat(
+        {
+          id: "trace-test",
+          name: "DeepSeek Test",
+          preset: "deepseek",
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          model: "deepseek-v4.1-flash",
+          apiKey: secretKey,
+          enabled: true,
+        },
+        [
+          { role: "system", content: "你是一个连通性测试助手" },
+          { role: "user", content: "ping" },
+        ],
+      );
+
+      const traces = listAiTraces();
+      expect(traces.length).toBe(1);
+      const t = traces[0]!;
+      expect(t.status).toBe("ok");
+      expect(t.label).toBe("连通性测试");
+      expect(t.reasoning).toContain("先确认用户意图");
+      expect(t.output).toBe("连接成功");
+      expect(t.finishReason).toBe("stop");
+      expect(t.usage?.completionTokens).toBe(88);
+      expect(JSON.stringify(t)).not.toContain(secretKey);
+
+      clearAiTraces();
+      expect(listAiTraces().length).toBe(0);
+    } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }
   });

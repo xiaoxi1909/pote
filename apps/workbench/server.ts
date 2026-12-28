@@ -6,6 +6,7 @@ import {
   LibraryStore,
   PROVIDER_PRESETS,
   auditSparkCard,
+  clearAiTraces,
   createBookFromSpark,
   distillFragment,
   generateAiSeeds,
@@ -13,6 +14,7 @@ import {
   getProviderForRole,
   growSparkSeed,
   isProviderConfigured,
+  listAiTraces,
   loadModelsConfig,
   mixSparks,
   pulseSparks,
@@ -157,6 +159,20 @@ async function handleApi(
       books,
       recentSparks: recentSparks.slice(0, 24),
     });
+    return true;
+  }
+
+  // Live AI execution traces (zero API keys stored or exposed!)
+  if (method === "GET" && pathname === "/api/logs") {
+    const traces = listAiTraces(40);
+    const activeCount = traces.filter((t) => t.status === "running").length;
+    sendJson(res, 200, { traces, activeCount });
+    return true;
+  }
+
+  if (method === "DELETE" && pathname === "/api/logs") {
+    clearAiTraces();
+    sendJson(res, 200, { ok: true });
     return true;
   }
 

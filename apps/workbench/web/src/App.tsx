@@ -10,14 +10,18 @@ import {
   browserPulseSparks,
   browserRepairSpark,
   browserTestProvider,
+  clearBrowserTraces,
   getEffectiveBrowserKey,
+  listBrowserTraces,
   loadBrowserDirectMode,
   loadBrowserKeys,
   saveBrowserDirectMode,
   saveBrowserKey,
 } from "./browser-ai";
+import { TraceDrawer } from "./TraceDrawer";
 import {
   api,
+  type AiTraceEntry,
   type AppStatePayload,
   type BookDetail,
   type DistillResult,
@@ -127,6 +131,11 @@ export function App() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; msg: string }>>({});
 
+  // Live AI trace / observability state
+  const [traceOpen, setTraceOpen] = useState(false);
+  const [traces, setTraces] = useState<AiTraceEntry[]>([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
   const showToast = useCallback(
     (text: string, kind: "ok" | "error" | "info" = "info") => {
       setToast({ kind, text });
@@ -139,6 +148,75 @@ export function App() {
     const t = setTimeout(() => setToast(null), 4200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  const anyAiBusy = useMemo(
+    () =>
+      distillBusy ||
+      pulseBusy ||
+      sparkBusy ||
+      seedBusy ||
+      launchBusy ||
+      batchAuditing ||
+      testingId !== null ||
+      Object.values(growingIds).some(Boolean) ||
+      Object.values(auditingIds).some(Boolean) ||
+      Object.values(repairingIds).some(Boolean),
+    [
+      distillBusy,
+      pulseBusy,
+      sparkBusy,
+      seedBusy,
+      launchBusy,
+      batchAuditing,
+      testingId,
+      growingIds,
+      auditingIds,
+      repairingIds,
+    ],
+  );
+
+  const fetchTraces = useCallback(async () => {
+    if (directMode) {
+      setTraces(listBrowserTraces());
+      return;
+    }
+    try {
+      const res = await api<{ traces: AiTraceEntry[] }>("/api/logs");
+      setTraces(res.traces);
+    } catch {
+      // keep existing logs on transient network hiccup
+    }
+  }, [directMode]);
+
+  const handleClearTraces = useCallback(async () => {
+    if (directMode) {
+      clearBrowserTraces();
+      setTraces([]);
+      return;
+    }
+    try {
+      await api("/api/logs", { method: "DELETE" });
+      setTraces([]);
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    }
+  }, [directMode, showToast]);
+
+  // Poll logs ONLY while busy or drawer is open (zero idle overhead!)
+  useEffect(() => {
+    if (!traceOpen && !anyAiBusy) return;
+    void fetchTraces();
+    const poll = setInterval(() => {
+      void fetchTraces();
+      setNowMs(Date.now());
+    }, 750);
+    return () => clearInterval(poll);
+  }, [traceOpen, anyAiBusy, fetchTraces]);
+
+  const runningTraces = useMemo(
+    () => traces.filter((t) => t.status === "running"),
+    [traces],
+  );
 
   const rollSeedTriple = useCallback(
     async (overrideLocked?: Partial<Record<keyof SeedTriple, boolean>>, prev?: SeedTriple) => {
@@ -1044,16 +1122,63 @@ export function App() {
           </button>
         </nav>
 
-        <button
-          className={`status-pill ${hasReadyModel ? "ok" : "warn"}`}
-          onClick={() => setTab("settings")}
-        >
-          <span className="dot" />
-          {hasReadyModel
-            ? `已就绪 ${configuredProviders.length} 家模型${activeRaceCount >= 2 ? " · 盲选赛马" : ""}`
-            : "点击配置 API Key"}
-        </button>
+        <div className="control-row" style={{ gap: 8 }}>
+          <button
+            className={`status-pill ${runningTraces.length > 0 ? "warn" : ""}`}
+            onClick={() => {
+              void fetchTraces();
+              setTraceOpen(true);
+            }}
+            title="打开 AI 运行透视台（实时查看 Prompt、思考过程、耗时与 Token）"
+          >
+            <span className="dot" />
+            {runningTraces.length > 0
+              ? `运行中 ${Math.max(0, Math.floor((nowMs - runningTraces[0]!.startedMs) / 1000))}s · ${runningTraces[0]!.label}`
+              : `运行日志${traces.length > 0 ? ` (${traces.length})` : ""}`}
+          </button>
+
+          <button
+            className={`status-pill ${hasReadyModel ? "ok" : "warn"}`}
+            onClick={() => setTab("settings")}
+          >
+            <span className="dot" />
+            {hasReadyModel
+              ? `已就绪 ${configuredProviders.length} 家模型${activeRaceCount >= 2 ? " · 盲选赛马" : ""}`
+              : "点击配置 API Key"}
+          </button>
+        </div>
       </header>
+
+      {runningTraces.length > 0 && !traceOpen && (
+        <div
+          style={{
+            background: "var(--surface-muted)",
+            borderBottom: "1px solid var(--border)",
+            padding: "8px 24px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            fontSize: 12.5,
+            gap: 12,
+          }}
+        >
+          <span>
+            正在调用 <strong>{runningTraces[0]!.providerName}</strong>（<code>{runningTraces[0]!.model}</code>）执行{" "}
+            <strong>{runningTraces[0]!.label}</strong> · 已耗时{" "}
+            <strong>{Math.max(0, (nowMs - runningTraces[0]!.startedMs) / 1000).toFixed(1)}s</strong>
+            {runningTraces.length > 1 ? `（另有 ${runningTraces.length - 1} 个并行请求）` : ""}
+          </span>
+          <button
+            className="btn btn-sm"
+            onClick={() => {
+              void fetchTraces();
+              setTraceOpen(true);
+            }}
+          >
+            展开透视台
+          </button>
+        </div>
+      )}
 
       <main className="page">
         {/* ==================== TAB 1: STORY REFRACTION STUDIO ==================== */}
@@ -2128,6 +2253,15 @@ export function App() {
           </div>
         </div>
       )}
+
+      <TraceDrawer
+        open={traceOpen}
+        traces={traces}
+        nowMs={nowMs}
+        onClose={() => setTraceOpen(false)}
+        onRefresh={() => void fetchTraces()}
+        onClear={() => void handleClearTraces()}
+      />
 
       {toast && <div className={`toast-bar ${toast.kind}`}>{toast.text}</div>}
     </div>
