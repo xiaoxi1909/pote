@@ -97,6 +97,7 @@ export function App() {
   const [locked, setLocked] = useState<Partial<Record<keyof SeedTriple, boolean>>>({});
   const GENRE_OPTIONS = [
     "都市脑洞",
+    "都市高武",
     "玄幻脑洞",
     "仙侠修真",
     "悬疑灵异",
