@@ -810,6 +810,9 @@ describe("@novelos/core multi-model config & spark seeds", () => {
   });
 
   it("generates unique orthogonal wild spark collisions and splits fresh vs killed via cold critic", async () => {
+    const xh15 = rollWildCollisions(["玄幻脑洞"], 15);
+    expect(new Set(xh15.map((c) => c.anchor)).size).toBe(15);
+
     const first = rollWildCollisions(["都市脑洞", "玄幻脑洞", "仙侠修真"], 12);
     expect(first).toHaveLength(12);
     const xuanhuanMotifs = new Set(first.filter((c) => c.genre === "玄幻脑洞").map((c) => c.anchor));

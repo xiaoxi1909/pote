@@ -1562,7 +1562,7 @@ export function App() {
                               lineHeight: 1.5,
                             }}
                           >
-                            <strong>第 1 天动作：</strong>
+                            <strong>第 1 章引爆点：</strong>
                             {w.firstAction}
                           </div>
                         )}
