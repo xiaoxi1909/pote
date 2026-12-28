@@ -141,6 +141,8 @@ export function DirectorView(props: DirectorViewProps) {
   // Pre-publish fact & math cold audit
   const [auditing, setAuditing] = useState(false);
   const [applyingFixIdx, setApplyingFixIdx] = useState<number | "all" | null>(null);
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [activeIssueIdx, setActiveIssueIdx] = useState<number | null>(null);
   const [factAudit, setFactAudit] = useState<{
     score: number;
     summary: string;
@@ -173,6 +175,8 @@ export function DirectorView(props: DirectorViewProps) {
     setRewritePreview(null);
     setSelRange(null);
     setFactAudit(null);
+    setAnnotateMode(false);
+    setActiveIssueIdx(null);
     setPlanGoal(activePlan?.goal ?? "");
     setPlanConflict(activePlan?.conflict ?? "");
     setPlanTurn(activePlan?.turn ?? "");
@@ -481,7 +485,15 @@ export function DirectorView(props: DirectorViewProps) {
       };
       if (!res.ok || !data.audit) throw new Error(data.error ?? "事实核查失败");
       setFactAudit(data.audit);
-      onNotify(`事实体检完成：${data.audit.score}/10（发现 ${data.audit.issues.length} 处）`);
+      if (data.audit.issues.length > 0) {
+        setAnnotateMode(true);
+        setActiveIssueIdx(0);
+      }
+      onNotify(
+        data.audit.issues.length > 0
+          ? `事实体检完成：${data.audit.score}/10（已在正文标出 ${data.audit.issues.length} 处）`
+          : `事实体检完成：${data.audit.score}/10（未发现硬伤）`,
+      );
     } catch (err) {
       onNotify((err as Error).message, "error");
     } finally {
@@ -525,11 +537,16 @@ export function DirectorView(props: DirectorViewProps) {
 
       if (targetIdx === "all") {
         setFactAudit({ ...factAudit, issues: [] });
+        setActiveIssueIdx(null);
+        setAnnotateMode(false);
       } else {
+        const remaining = factAudit.issues.filter((_, i) => i !== targetIdx);
         setFactAudit({
           ...factAudit,
-          issues: factAudit.issues.filter((_, i) => i !== targetIdx),
+          issues: remaining,
         });
+        setActiveIssueIdx(remaining.length > 0 ? 0 : null);
+        if (remaining.length === 0) setAnnotateMode(false);
       }
       onNotify(`已精准替换 ${data.appliedCount ?? picked.length} 处问题（未动其余正文，已保存新版本）`, "ok");
     } catch (err) {
@@ -614,6 +631,108 @@ export function DirectorView(props: DirectorViewProps) {
       foreign,
     };
   }, [chapterContent]);
+
+  const issueCount = factAudit?.issues.length ?? 0;
+
+  const annotationData = useMemo(() => {
+    const issues = factAudit?.issues ?? [];
+    const foreign = rhythm?.foreign ?? [];
+    type Range = {
+      start: number;
+      end: number;
+      kind: "issue" | "foreign";
+      issueIdx?: number;
+      token?: string;
+    };
+    const ranges: Range[] = [];
+    const matchedIssueIdxs = new Set<number>();
+
+    issues.forEach((it, idx) => {
+      const q = it.quote.replace(/^[「“"]|[」”"]$/g, "").trim();
+      if (!q) return;
+      let pos = chapterContent.indexOf(q);
+      let len = q.length;
+      if (pos === -1 && q.length > 12) {
+        const head = q.slice(0, Math.min(18, q.length));
+        pos = chapterContent.indexOf(head);
+        len = head.length;
+      }
+      if (pos !== -1) {
+        ranges.push({ start: pos, end: pos + len, kind: "issue", issueIdx: idx });
+        matchedIssueIdxs.add(idx);
+      }
+    });
+
+    for (const tok of foreign) {
+      let from = 0;
+      while (from < chapterContent.length) {
+        const pos = chapterContent.indexOf(tok, from);
+        if (pos === -1) break;
+        ranges.push({ start: pos, end: pos + tok.length, kind: "foreign", token: tok });
+        from = pos + tok.length;
+      }
+    }
+
+    ranges.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start));
+    const merged: Range[] = [];
+    let cursor = 0;
+    for (const r of ranges) {
+      if (r.start >= cursor) {
+        merged.push(r);
+        cursor = r.end;
+      }
+    }
+
+    const segments: Array<{
+      kind: "text" | "issue" | "foreign";
+      text: string;
+      issueIdx?: number;
+    }> = [];
+    let pos = 0;
+    for (const r of merged) {
+      if (r.start > pos) {
+        segments.push({ kind: "text", text: chapterContent.slice(pos, r.start) });
+      }
+      segments.push({
+        kind: r.kind,
+        text: chapterContent.slice(r.start, r.end),
+        ...(r.issueIdx !== undefined ? { issueIdx: r.issueIdx } : {}),
+      });
+      pos = r.end;
+    }
+    if (pos < chapterContent.length) {
+      segments.push({ kind: "text", text: chapterContent.slice(pos) });
+    }
+
+    const unmatched = issues
+      .map((it, idx) => ({ it, idx }))
+      .filter(({ idx }) => !matchedIssueIdxs.has(idx));
+
+    return { segments, unmatched };
+  }, [chapterContent, factAudit, rhythm]);
+
+  const jumpToEditQuote = (quote: string) => {
+    setAnnotateMode(false);
+    setTimeout(() => {
+      const el = editorRef.current;
+      if (!el) return;
+      const q = quote.replace(/^[「“"]|[」”"]$/g, "").trim();
+      const idx = q ? chapterContent.indexOf(q) : -1;
+      el.focus();
+      if (idx !== -1) {
+        el.setSelectionRange(idx, idx + q.length);
+        setSelRange({ start: idx, end: idx + q.length, text: q });
+      }
+    }, 30);
+  };
+
+  const ISSUE_LABEL_MAP: Record<string, string> = {
+    entity_split: "人物裂变",
+    time_math: "时间算术",
+    money_math: "金额算术",
+    realism_break: "现实穿帮",
+    dialogue_repeat: "重复追问",
+  };
 
   return (
     <div className="split-layout">
@@ -805,6 +924,16 @@ export function DirectorView(props: DirectorViewProps) {
                 <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
                   {wordCount} 字 · rev {activeChapter.rev} {dirty ? "· 未保存" : "· 已落盘"}
                 </span>
+                {(issueCount > 0 || (rhythm?.foreign.length ?? 0) > 0) && (
+                  <button
+                    className={`btn btn-sm ${annotateMode ? "btn-primary" : ""}`}
+                    onClick={() => setAnnotateMode((v) => !v)}
+                  >
+                    {annotateMode
+                      ? "返回编辑"
+                      : `正文批注 (${issueCount + (rhythm?.foreign.length ?? 0)})`}
+                  </button>
+                )}
                 <button className="btn btn-sm" onClick={handleFormatParagraphs} title="自动拆开粘连对话、按段落留出空行">
                   一键排版换行
                 </button>
@@ -972,24 +1101,229 @@ export function DirectorView(props: DirectorViewProps) {
               )}
             </div>
 
-            {/* Step 3: Prose Editor + Selection Rewrite */}
+            {/* Step 3: Prose Editor OR Inline Annotated Prose View */}
             <div className="stack" style={{ gap: 8 }}>
-              <textarea
-                ref={editorRef}
-                className="textarea"
-                style={{
-                  minHeight: 460,
-                  fontSize: 15,
-                  lineHeight: 1.85,
-                  fontFamily: '"Noto Serif SC", "PingFang SC", Georgia, serif',
-                  padding: 16,
-                }}
-                placeholder="点上方「② 两遍生成整章正文」，或者直接在这里动笔。选中任意一段文字即可「划线吐槽局部重写」…"
-                value={chapterContent}
-                onChange={(e) => onChapterContentChange(e.target.value)}
-                onMouseUp={captureSelection}
-                onKeyUp={captureSelection}
-              />
+              {annotateMode && (issueCount > 0 || (rhythm?.foreign.length ?? 0) > 0) ? (
+                <div
+                  style={{
+                    border: "1px solid var(--border)",
+                    borderRadius: 12,
+                    background: "var(--surface)",
+                    padding: 18,
+                    minHeight: 460,
+                    fontSize: 15,
+                    lineHeight: 1.95,
+                    fontFamily: '"Noto Serif SC", "PingFang SC", Georgia, serif',
+                  }}
+                >
+                  <div
+                    className="row-between"
+                    style={{
+                      marginBottom: 12,
+                      paddingBottom: 10,
+                      borderBottom: "1px solid var(--border)",
+                      fontFamily: "system-ui, sans-serif",
+                      fontSize: 12.5,
+                      flexWrap: "wrap",
+                      gap: 8,
+                    }}
+                  >
+                    <span>
+                      <strong>正文批注模式</strong>：点击红/黄下划线原句即可原地处理
+                      {factAudit ? `（${factAudit.score}/10 · ${factAudit.summary}）` : ""}
+                    </span>
+                    <div className="control-row" style={{ gap: 6 }}>
+                      {issueCount > 0 && (
+                        <button
+                          className="btn btn-primary btn-sm"
+                          disabled={applyingFixIdx !== null}
+                          onClick={() => void handleApplyFixes("all")}
+                        >
+                          {applyingFixIdx === "all" ? "精准修复中…" : `一键修复全部 (${issueCount})`}
+                        </button>
+                      )}
+                      <button className="btn btn-sm" onClick={() => setAnnotateMode(false)}>
+                        返回编辑
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ whiteSpace: "pre-wrap" }}>
+                    {annotationData.segments.map((seg, si) => {
+                      if (seg.kind === "text") {
+                        return <span key={si}>{seg.text}</span>;
+                      }
+                      if (seg.kind === "foreign") {
+                        return (
+                          <mark
+                            key={si}
+                            title="疑似外语错词，点击返回编辑修改"
+                            onClick={() => jumpToEditQuote(seg.text)}
+                            style={{
+                              background: "#fee4e2",
+                              color: "#b42318",
+                              textDecoration: "underline wavy #d92d20",
+                              borderRadius: 4,
+                              padding: "1px 3px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            {seg.text}
+                          </mark>
+                        );
+                      }
+                      const idx = seg.issueIdx!;
+                      const it = factAudit?.issues[idx];
+                      if (!it) return <span key={si}>{seg.text}</span>;
+                      const isActive = activeIssueIdx === idx;
+                      const isHigh = it.severity === "high";
+                      return (
+                        <span key={si}>
+                          <mark
+                            onClick={() => setActiveIssueIdx(isActive ? null : idx)}
+                            style={{
+                              background: isActive
+                                ? isHigh
+                                  ? "#fecdd3"
+                                  : "#fde68a"
+                                : isHigh
+                                  ? "#fef3f2"
+                                  : "#fffaeb",
+                              color: "inherit",
+                              textDecoration: `underline wavy ${isHigh ? "#d92d20" : "#d97706"}`,
+                              textUnderlineOffset: 4,
+                              borderRadius: 4,
+                              padding: "1px 3px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            {seg.text}
+                            <sup
+                              style={{
+                                fontFamily: "system-ui, sans-serif",
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                marginLeft: 3,
+                                color: isHigh ? "#b42318" : "#b54708",
+                              }}
+                            >
+                              [{ISSUE_LABEL_MAP[it.kind] ?? it.kind}]
+                            </sup>
+                          </mark>
+                          {isActive && (
+                            <span
+                              style={{
+                                display: "block",
+                                margin: "8px 0 12px",
+                                padding: "10px 12px",
+                                borderRadius: 10,
+                                border: `1px solid ${isHigh ? "#fecdca" : "#fedf89"}`,
+                                background: isHigh ? "#fffbfa" : "#fffcf5",
+                                fontFamily: "system-ui, sans-serif",
+                                fontSize: 12.5,
+                                lineHeight: 1.55,
+                                whiteSpace: "normal",
+                              }}
+                            >
+                              <div style={{ fontWeight: 700, marginBottom: 3 }}>
+                                {ISSUE_LABEL_MAP[it.kind] ?? it.kind}：{it.problem}
+                              </div>
+                              <div style={{ color: "#2d6a4f", marginBottom: 8 }}>
+                                ↳ 建议：{it.fixHint}
+                              </div>
+                              <div className="control-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                                <button
+                                  className="btn btn-primary btn-sm"
+                                  disabled={applyingFixIdx !== null}
+                                  onClick={() => void handleApplyFixes(idx)}
+                                >
+                                  {applyingFixIdx === idx ? "修复中…" : "应用这一条"}
+                                </button>
+                                <button
+                                  className="btn btn-sm"
+                                  onClick={() => jumpToEditQuote(it.quote)}
+                                >
+                                  定位去手改
+                                </button>
+                                <button
+                                  className="btn btn-sm btn-ghost"
+                                  onClick={() => {
+                                    if (!factAudit) return;
+                                    const remaining = factAudit.issues.filter((_, i) => i !== idx);
+                                    setFactAudit({ ...factAudit, issues: remaining });
+                                    setActiveIssueIdx(remaining.length > 0 ? 0 : null);
+                                    if (remaining.length === 0) setAnnotateMode(false);
+                                  }}
+                                >
+                                  忽略这条
+                                </button>
+                              </div>
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+
+                  {annotationData.unmatched.length > 0 && (
+                    <div
+                      style={{
+                        marginTop: 16,
+                        paddingTop: 12,
+                        borderTop: "1px dashed var(--border)",
+                        fontFamily: "system-ui, sans-serif",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <div style={{ color: "var(--ink-soft)", marginBottom: 6 }}>
+                        未能逐字定位到原文的提醒（仍可直接应用修复）：
+                      </div>
+                      {annotationData.unmatched.map(({ it, idx }) => (
+                        <div
+                          key={idx}
+                          style={{
+                            padding: 8,
+                            border: "1px solid var(--border)",
+                            borderRadius: 8,
+                            marginBottom: 6,
+                            background: "var(--surface-muted)",
+                          }}
+                        >
+                          <div className="row-between" style={{ gap: 8 }}>
+                            <strong>[{ISSUE_LABEL_MAP[it.kind] ?? it.kind}] {it.problem}</strong>
+                            <button
+                              className="btn btn-sm btn-sage"
+                              disabled={applyingFixIdx !== null}
+                              onClick={() => void handleApplyFixes(idx)}
+                            >
+                              应用这一条
+                            </button>
+                          </div>
+                          <div style={{ color: "var(--ink-soft)" }}>原文：「{it.quote}」</div>
+                          <div style={{ color: "#2d6a4f" }}>↳ {it.fixHint}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  ref={editorRef}
+                  className="textarea"
+                  style={{
+                    minHeight: 460,
+                    fontSize: 15,
+                    lineHeight: 1.85,
+                    fontFamily: '"Noto Serif SC", "PingFang SC", Georgia, serif',
+                    padding: 16,
+                  }}
+                  placeholder="点上方「② 一键脱稿生成整章」，或者直接在这里动笔。选中任意一段文字即可「划线吐槽局部重写」…"
+                  value={chapterContent}
+                  onChange={(e) => onChapterContentChange(e.target.value)}
+                  onMouseUp={captureSelection}
+                  onKeyUp={captureSelection}
+                />
+              )}
 
               {/* Selection Rewrite Bar */}
               {selRange && !rewritePreview && (
@@ -1183,7 +1517,7 @@ export function DirectorView(props: DirectorViewProps) {
                 </div>
               )}
 
-              {factAudit && (
+              {factAudit && !annotateMode && (
                 <div
                   style={{
                     border: "1px solid var(--border)",
@@ -1203,13 +1537,24 @@ export function DirectorView(props: DirectorViewProps) {
                     </strong>
                     <div className="control-row" style={{ gap: 6 }}>
                       {factAudit.issues.length > 0 && (
-                        <button
-                          className="btn btn-primary btn-sm"
-                          disabled={applyingFixIdx !== null}
-                          onClick={() => void handleApplyFixes("all")}
-                        >
-                          {applyingFixIdx === "all" ? "精准修复中…" : `一键修复全部 (${factAudit.issues.length})`}
-                        </button>
+                        <>
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => {
+                              setAnnotateMode(true);
+                              setActiveIssueIdx(0);
+                            }}
+                          >
+                            在正文里高亮查看 ({factAudit.issues.length})
+                          </button>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            disabled={applyingFixIdx !== null}
+                            onClick={() => void handleApplyFixes("all")}
+                          >
+                            {applyingFixIdx === "all" ? "精准修复中…" : "一键修复全部"}
+                          </button>
+                        </>
                       )}
                       <button className="btn btn-sm btn-ghost" onClick={() => setFactAudit(null)}>
                         收起
@@ -1219,49 +1564,9 @@ export function DirectorView(props: DirectorViewProps) {
                   {factAudit.issues.length === 0 ? (
                     <div style={{ color: "#2d6a4f" }}>未发现明显的人物裂变、算术错误或现实穿帮，可直接发稿或记账。</div>
                   ) : (
-                    factAudit.issues.map((it, idx) => {
-                      const labelMap: Record<string, string> = {
-                        entity_split: "人物裂变",
-                        time_math: "时间算术",
-                        money_math: "金额算术",
-                        realism_break: "现实穿帮",
-                        dialogue_repeat: "重复追问",
-                      };
-                      return (
-                        <div
-                          key={idx}
-                          style={{
-                            background: "var(--surface)",
-                            border: "1px solid var(--border)",
-                            borderRadius: 8,
-                            padding: 8,
-                            lineHeight: 1.5,
-                          }}
-                        >
-                          <div className="row-between" style={{ gap: 8, alignItems: "flex-start" }}>
-                            <div>
-                              <span className="badge" style={{ marginRight: 6 }}>
-                                {labelMap[it.kind] ?? it.kind}
-                              </span>
-                              <strong>{it.problem}</strong>
-                            </div>
-                            <button
-                              className="btn btn-sm btn-sage"
-                              disabled={applyingFixIdx !== null}
-                              onClick={() => void handleApplyFixes(idx)}
-                            >
-                              {applyingFixIdx === idx ? "修复中…" : "应用这一条"}
-                            </button>
-                          </div>
-                          <div style={{ color: "var(--ink-soft)", marginTop: 2 }}>
-                            原文：「{it.quote}」
-                          </div>
-                          <div style={{ color: "#2d6a4f", marginTop: 2 }}>
-                            ↳ 建议：{it.fixHint}
-                          </div>
-                        </div>
-                      );
-                    })
+                    <div className="muted-note">
+                      点上方「在正文里高亮查看」即可直接在出问题的原句下面点「应用这一条」或「定位去手改」。
+                    </div>
                   )}
                 </div>
               )}
