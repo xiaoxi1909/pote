@@ -309,7 +309,7 @@ export async function browserTestProvider(
       { role: "system", content: "你是一个连通性测试助手，只回答「连接成功」。" },
       { role: "user", content: "ping" },
     ],
-    { temperature: 0, maxTokens: 512 },
+    { temperature: 0, maxTokens: 1024 },
   );
   return { latencyMs: res.latencyMs, model: res.model, reply: res.text.slice(0, 80) };
 }
@@ -429,7 +429,7 @@ export async function browserGenerateAiSeeds(
         emotion: input.locked?.emotion?.trim() || o.emotion.trim(),
       };
     },
-    { temperature: 1.0, maxTokens: 4096 },
+    { temperature: 1.0, maxTokens: 12288 },
   );
   return res.data;
 }
@@ -546,7 +546,7 @@ export async function browserGenerateSparks(
           }
           return obj.kernels;
         },
-        { temperature: Math.min(1.05, (provider.temperature ?? 0.98) + 0.05), maxTokens: 6144 },
+        { temperature: Math.min(1.05, (provider.temperature ?? 0.98) + 0.05), maxTokens: 12288 },
       );
 
       const kernelLines = s1.data
@@ -566,7 +566,7 @@ export async function browserGenerateSparks(
 
       const res = await browserStructured(provider, apiKey, EXPAND_SYSTEM, s2Prompt, validateSparks, {
         temperature: provider.temperature ?? 0.85,
-        maxTokens: 8192,
+        maxTokens: 12288,
       });
       return { provider, res, axesList };
     }),
@@ -657,7 +657,7 @@ export async function browserAuditSpark(
         issues: Array.isArray(o.issues) ? (o.issues as SparkAudit["issues"]) : [],
       };
     },
-    { temperature: 0.2, maxTokens: 4096 },
+    { temperature: 0.2, maxTokens: 12288 },
   );
   return {
     ...res.data,
@@ -687,7 +687,7 @@ export async function browserRepairSpark(
     .join("\n");
   const res = await browserStructured(provider, apiKey, EXPAND_SYSTEM, userPrompt, validateSparks, {
     temperature: 0.65,
-    maxTokens: 6144,
+    maxTokens: 12288,
   });
   const first = res.data[0];
   if (!first) throw new Error("修补返回为空");
@@ -721,7 +721,7 @@ export async function browserMixSparks(
     EXPAND_SYSTEM,
     userPrompt,
     validateSparks,
-    { temperature: 0.88, maxTokens: 8192 },
+    { temperature: 0.88, maxTokens: 12288 },
   );
   const raceId = makeId();
   const labels = makeLabels(res.data.length);
@@ -828,7 +828,7 @@ export async function browserBuildLaunchPack(
       }
       return p;
     },
-    { temperature: 0.75, maxTokens: 10240 },
+    { temperature: 0.75, maxTokens: 16384 },
   );
   return res.data;
 }
@@ -866,7 +866,7 @@ export async function browserDistillFragment(
         tensions: o.tensions as DistilledTension[],
       };
     },
-    { temperature: 0.7, maxTokens: 4096 },
+    { temperature: 0.7, maxTokens: 12288 },
   );
   const leakedTokens: Record<string, string[]> = {};
   for (const t of res.data.tensions) {
@@ -924,7 +924,7 @@ export async function browserPulseSparks(
       if (!Array.isArray(o?.seeds) || o.seeds.length === 0) throw new Error("活籽结果为空");
       return o.seeds;
     },
-    { temperature: 0.98, maxTokens: 6144 },
+    { temperature: 0.98, maxTokens: 12288 },
   );
   return res.data.map((s) => ({
     id: makeId(),
@@ -960,7 +960,7 @@ export async function browserGrowSeed(
       if (!Array.isArray(o?.sparks) || !o.sparks[0]) throw new Error("扩写提案为空");
       return o.sparks[0]!;
     },
-    { temperature: 0.8, maxTokens: 8192 },
+    { temperature: 0.8, maxTokens: 12288 },
   );
   const r = res.data;
   const gates = r.threeGates as { early?: string; mid?: string; late?: string } | undefined;

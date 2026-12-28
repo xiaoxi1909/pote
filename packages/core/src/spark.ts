@@ -400,7 +400,7 @@ export async function generateAiSeeds(
     DIVERGE_SYSTEM,
     userPrompt,
     AiSeedsSchema,
-    { temperature: 1.0, maxTokens: 4096, timeoutMs: 90_000 },
+    { temperature: 1.0, maxTokens: 12288, timeoutMs: 120_000 },
   );
   return {
     role: input.locked?.role?.trim() || res.data.role.trim(),
@@ -497,7 +497,7 @@ export async function generateSparks(
         DIVERGE_SYSTEM,
         stage1Prompt,
         SparkKernelBatchSchema,
-        { temperature: Math.min(1.05, (provider.temperature ?? 0.98) + 0.05), maxTokens: 6144, timeoutMs: 120_000 },
+        { temperature: Math.min(1.05, (provider.temperature ?? 0.98) + 0.05), maxTokens: 12288, timeoutMs: 120_000 },
       );
 
       // STAGE 2: Expand each kernel with strict internal consistency & long-arc engine
@@ -531,7 +531,7 @@ export async function generateSparks(
         EXPAND_SYSTEM,
         stage2Prompt,
         SparkBatchSchema,
-        { temperature: provider.temperature ?? 0.85, maxTokens: 8192, timeoutMs: 120_000 },
+        { temperature: provider.temperature ?? 0.85, maxTokens: 12288, timeoutMs: 120_000 },
       );
 
       return { provider, stage2, axesList };
@@ -638,7 +638,7 @@ export async function auditSparkCard(
     AUDIT_SYSTEM,
     userPrompt,
     SparkAuditSchema,
-    { temperature: 0.2, maxTokens: 4096, timeoutMs: 90_000 },
+    { temperature: 0.2, maxTokens: 12288, timeoutMs: 120_000 },
   );
 
   const audit: SparkAudit = {
@@ -697,7 +697,7 @@ export async function repairSparkCard(
     EXPAND_SYSTEM,
     userPrompt,
     SparkBatchSchema,
-    { temperature: 0.65, maxTokens: 8192, timeoutMs: 120_000 },
+    { temperature: 0.65, maxTokens: 12288, timeoutMs: 120_000 },
   );
 
   const raw = res.data.sparks[0];
@@ -746,7 +746,7 @@ export async function mixSparks(
     EXPAND_SYSTEM,
     userPrompt,
     SparkBatchSchema,
-    { temperature: 0.88, maxTokens: 8192, timeoutMs: 120_000 },
+    { temperature: 0.88, maxTokens: 12288, timeoutMs: 120_000 },
   );
 
   const mergedSeeds: SeedTriple = {
@@ -941,7 +941,7 @@ export async function createBookFromSpark(
     "你是顶级长篇网文策划总编。所有人物必须有真实利益动机，绝不脸谱化；设定保持极简、局部优先、留有后期反转的战争迷雾；文字去AI腔，干脆利落。",
     userPrompt,
     LaunchPackSchema,
-    { temperature: 0.75, maxTokens: 10240, timeoutMs: 120_000 },
+    { temperature: 0.75, maxTokens: 16384, timeoutMs: 150_000 },
   );
 
   return saveLaunchPackToStore(store, res.data, spark);

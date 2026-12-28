@@ -148,7 +148,7 @@ export async function distillFragment(
     DISTILL_SYSTEM,
     userPrompt,
     DistillResultSchema,
-    { temperature: 0.7, maxTokens: 4096, timeoutMs: 90_000 },
+    { temperature: 0.7, maxTokens: 12288, timeoutMs: 120_000 },
   );
 
   const leakedTokens: Record<string, string[]> = {};
@@ -311,7 +311,7 @@ export async function pulseSparks(
     PULSE_SYSTEM,
     userPrompt,
     LivingSeedBatchSchema,
-    { temperature: Math.min(1.05, (provider.temperature ?? 0.95) + 0.03), maxTokens: 6144, timeoutMs: 120_000 },
+    { temperature: Math.min(1.05, (provider.temperature ?? 0.95) + 0.03), maxTokens: 12288, timeoutMs: 120_000 },
   );
 
   return res.data.seeds.map((item, idx) => {
@@ -406,7 +406,7 @@ export async function growSparkSeed(
     GROW_SYSTEM,
     userPrompt,
     GrownSparkSchema,
-    { temperature: 0.8, maxTokens: 8192, timeoutMs: 120_000 },
+    { temperature: 0.8, maxTokens: 12288, timeoutMs: 120_000 },
   );
 
   const raw = res.data.sparks[0];

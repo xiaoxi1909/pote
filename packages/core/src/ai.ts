@@ -555,7 +555,7 @@ export async function callStructured<T>(
       msg.includes("返回了空内容");
     if (shouldRetryPlain) {
       const bumpedMax =
-        options.maxTokens && options.maxTokens < 12_000 ? 12_000 : options.maxTokens;
+        options.maxTokens && options.maxTokens < 16_384 ? 16_384 : options.maxTokens;
       first = await callChat(provider, messages, {
         ...options,
         ...(bumpedMax ? { maxTokens: bumpedMax } : {}),
@@ -614,7 +614,7 @@ export async function testProvider(
       },
       { role: "user", content: "ping" },
     ],
-    { temperature: 0, maxTokens: 512, timeoutMs: 30_000 },
+    { temperature: 0, maxTokens: 1024, timeoutMs: 30_000 },
   );
   return {
     ok: true,
