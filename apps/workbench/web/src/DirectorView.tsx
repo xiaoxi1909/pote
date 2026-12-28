@@ -408,6 +408,7 @@ export function DirectorView(props: DirectorViewProps) {
           slug: selectedSlug,
           chapterId: activeChapter.id,
           voice,
+          mode: "rebeat",
           styleSample: styleSample.trim() || undefined,
         }),
       });
@@ -458,6 +459,31 @@ export function DirectorView(props: DirectorViewProps) {
   };
 
   const wordCount = chapterContent.replace(/\s+/g, "").length;
+
+  const rhythm = useMemo(() => {
+    const cleaned = chapterContent.trim();
+    if (cleaned.length < 40) return null;
+    const lens = cleaned
+      .split(/[。！？!?]+/)
+      .map((s) => s.replace(/[\s“”"‘’']/g, "").length)
+      .filter((n) => n >= 2);
+    const avg = lens.length ? lens.reduce((a, b) => a + b, 0) / lens.length : 0;
+    const std = lens.length
+      ? Math.sqrt(lens.reduce((acc, n) => acc + (n - avg) ** 2, 0) / lens.length)
+      : 0;
+    const ignore = new Set(["APP", "PPT", "PDF", "VIP", "CEO", "ATM", "BMW", "SUV", "KTV", "POS", "SIM", "USB", "GPS", "WiFi", "OK", "ID", "IP", "A4", "A3", "B1", "B2"]);
+    const foreign = Array.from(
+      new Set((cleaned.match(/[a-zA-Z]{3,}/g) ?? []).filter((w) => !ignore.has(w) && !ignore.has(w.toUpperCase()))),
+    ).slice(0, 6);
+    return {
+      count: lens.length,
+      avg: avg.toFixed(1),
+      std: std.toFixed(1),
+      min: lens.length ? Math.min(...lens) : 0,
+      max: lens.length ? Math.max(...lens) : 0,
+      foreign,
+    };
+  }, [chapterContent]);
 
   return (
     <div className="split-layout">
@@ -989,8 +1015,31 @@ export function DirectorView(props: DirectorViewProps) {
                 />
               )}
               <div className="muted-note">
-                打散“短句对仗 + 微动作特写节拍器”，改成有主角算盘、长短句错落、带口语毛糙感的连载正文（保留原版本 rev）。
+                两步<strong>脱稿重讲</strong>：先抽成干巴巴的事实条目、彻底甩开原句，再按选定腔调从零重写（避免贴着原稿改词残留 AI 句式；保留原版本 rev）。
               </div>
+              {rhythm && (
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: rhythm.foreign.length > 0 ? "#b42318" : "var(--ink-soft)",
+                    background: rhythm.foreign.length > 0 ? "#fef3f2" : "var(--surface-muted)",
+                    border: `1px solid ${rhythm.foreign.length > 0 ? "#fecdca" : "var(--border)"}`,
+                    borderRadius: 8,
+                    padding: "6px 10px",
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: 10,
+                  }}
+                >
+                  <span>
+                    实时节奏体检：{rhythm.count} 句 · 均长 {rhythm.avg} 字 · 落差 σ={rhythm.std}（{rhythm.min}–{rhythm.max} 字）
+                    {Number(rhythm.std) < 9 ? " · 偏齐整短句" : Number(rhythm.std) >= 14 ? " · 长短错落 ✓" : ""}
+                  </span>
+                  {rhythm.foreign.length > 0 && (
+                    <strong>疑似异语错词：{rhythm.foreign.join("、")}</strong>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Step 4: End-of-Chapter Silent Bookkeeping */}

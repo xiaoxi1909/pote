@@ -732,6 +732,7 @@ async function handleApi(
       slug: string;
       chapterId: string;
       voice?: "street_dry" | "plain_spoken" | "crisp_fast";
+      mode?: "rebeat" | "rewrite";
       styleSample?: string;
       authorNote?: string;
     }>(req);
@@ -743,6 +744,7 @@ async function handleApi(
     }
     const result = await humanizeChapter(store, provider, body.slug, body.chapterId, {
       ...(body.voice ? { voice: body.voice } : {}),
+      ...(body.mode ? { mode: body.mode } : {}),
       ...(body.styleSample ? { styleSample: body.styleSample } : {}),
       ...(body.authorNote ? { authorNote: body.authorNote } : {}),
     });

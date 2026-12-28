@@ -144,6 +144,7 @@ export type {
 
 export {
   VOICE_PRESETS,
+  analyzeProseRhythm,
   buildChapterContext,
   draftChapterTwoPass,
   extractChapterBookkeeping,
@@ -156,6 +157,7 @@ export type {
   ChapterDirection,
   DirectorContextBundle,
   HumanizeResult,
+  ProseRhythmReport,
   RewriteSelectionResult,
   TwoPassDraftResult,
   VoicePresetKey,

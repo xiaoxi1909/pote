@@ -600,6 +600,63 @@ export async function extractChapterBookkeeping(
   };
 }
 
+const DEANCHOR_BEATS_SYSTEM = `你是严谨的场记速记员。请把下面这章正文抽离成 **10–16 条极简客观事实条目**（每条只记：谁、几点、在哪、做了什么、报了什么数、说了什么关键信息、结果是什么）。
+要求：彻底剥离原稿的比喻、形容词、微表情和句子腔调，只保留干巴巴的事实与时间线，确保后续重写能摆脱原句锚定。
+纯文本输出，每行一条。`;
+
+export interface ProseRhythmReport {
+  sentenceCount: number;
+  avgLen: number;
+  stdDev: number;
+  minLen: number;
+  maxLen: number;
+  foreignTokens: string[];
+  cadenceHint: string;
+}
+
+export function analyzeProseRhythm(text: string): ProseRhythmReport {
+  const cleaned = text.trim();
+  const sentences = cleaned
+    .split(/[。！？!?]+/)
+    .map((s) => s.replace(/[\s“”"‘’']/g, ""))
+    .filter((s) => s.length >= 2);
+
+  const lens = sentences.map((s) => s.length);
+  const count = lens.length;
+  const avgLen = count ? lens.reduce((a, b) => a + b, 0) / count : 0;
+  const variance = count
+    ? lens.reduce((acc, n) => acc + (n - avgLen) ** 2, 0) / count
+    : 0;
+  const stdDev = Math.sqrt(variance);
+  const minLen = count ? Math.min(...lens) : 0;
+  const maxLen = count ? Math.max(...lens) : 0;
+
+  // Catch accidental multilingual slips like "biasanya" inside Chinese prose
+  const ignoredTokens = new Set(["APP", "PPT", "PDF", "VIP", "CEO", "ATM", "BMW", "SUV", "KTV", "POS", "SIM", "USB", "GPS", "WiFi", "OK", "ID", "IP", "A4", "A3", "B1", "B2"]);
+  const foreignTokens = Array.from(
+    new Set(
+      (cleaned.match(/[a-zA-Z]{3,}/g) ?? []).filter((w) => !ignoredTokens.has(w) && !ignoredTokens.has(w.toUpperCase())),
+    ),
+  ).slice(0, 8);
+
+  let cadenceHint = "句长参差度正常";
+  if (count >= 8 && stdDev < 9) {
+    cadenceHint = "偏齐整短句（建议混入长句与口语碎片，打散均匀节拍）";
+  } else if (count >= 8 && stdDev >= 14) {
+    cadenceHint = "长短句落差充足（接近真人连载呼吸感）";
+  }
+
+  return {
+    sentenceCount: count,
+    avgLen: Number(avgLen.toFixed(1)),
+    stdDev: Number(stdDev.toFixed(1)),
+    minLen,
+    maxLen,
+    foreignTokens,
+    cadenceHint,
+  };
+}
+
 export async function humanizeChapter(
   store: LibraryStore,
   provider: ModelProvider,
@@ -607,6 +664,7 @@ export async function humanizeChapter(
   chapterId: string,
   options: {
     voice?: VoicePresetKey;
+    mode?: "rebeat" | "rewrite";
     styleSample?: string;
     authorNote?: string;
   } = {},
@@ -623,8 +681,37 @@ export async function humanizeChapter(
   const voiceKey: VoicePresetKey = options.voice && options.voice in VOICE_PRESETS
     ? options.voice
     : "street_dry";
+  const mode = options.mode ?? "rebeat";
   const preset = VOICE_PRESETS[voiceKey];
   const styleSample = options.styleSample?.trim() ?? "";
+
+  let factSource = original;
+  let sourceLabel = "待重写的初稿（保住全部事实、时间线、金额与情节转折）";
+
+  // De-anchoring path: strip prose into dry factual beats FIRST so the writer model
+  // CANNOT copy original sentences/clause order verbatim!
+  if (mode === "rebeat") {
+    const beatsRes = await callChat(
+      provider,
+      [
+        { role: "system", content: DEANCHOR_BEATS_SYSTEM },
+        {
+          role: "user",
+          content: `请将下面这章正文抽离为干巴巴的客观事实条目（不要保留比喻、修饰和原句腔调）：\n\n${original}`,
+        },
+      ],
+      {
+        temperature: 0.2,
+        maxTokens: 6144,
+        timeoutMs: 120_000,
+        label: `M2① 去锚定抽事实条目（第 ${chapter.chapter_no} 章）`,
+      },
+    );
+    if (beatsRes.text.trim().length > 80) {
+      factSource = beatsRes.text.trim();
+      sourceLabel = "本章干货事实清单（没有原句包袱，请完全用你自己的新句子和活人口气重新写出一章完整正文，约 2,200–3,000 字）";
+    }
+  }
 
   const userPrompt = [
     `书名：《${detail.book.title}》 第 ${chapter.chapter_no} 章《${chapter.title}》`,
@@ -633,8 +720,8 @@ export async function humanizeChapter(
       ? `\n【作者个人文风样板（只学句式长度、标点节奏与口吻，不要抄内容）】\n${styleSample.slice(0, 1800)}`
       : "",
     options.authorNote?.trim() ? `\n【作者额外要求】\n${options.authorNote.trim()}` : "",
-    `\n【待重写的初稿（保住全部事实、时间线、金额与情节转折，打散工整短句和对称排比）】\n${original}`,
-    `\n请用活人连载作者的语气重写整章，让长短句错落、对话自然带点毛糙、多点主角心里的实在算盘。直接输出正文。`,
+    `\n【${sourceLabel}】\n${factSource}`,
+    `\n全程使用纯正自然的中文（绝对不要夹杂外语单词）。请写出长短句自然错落、对话像真人说话、带点主角实在算盘的连载正文。直接输出正文。`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -646,10 +733,12 @@ export async function humanizeChapter(
       { role: "user", content: userPrompt },
     ],
     {
-      temperature: 0.92,
+      temperature: 0.8,
       maxTokens: 12288,
       timeoutMs: 150_000,
-      label: `M2 换人味重写（${preset.label} · 第 ${chapter.chapter_no} 章）`,
+      label: mode === "rebeat"
+        ? `M2② 脱稿重讲（${preset.label} · 第 ${chapter.chapter_no} 章）`
+        : `M2 换人味重写（${preset.label} · 第 ${chapter.chapter_no} 章）`,
     },
   );
 

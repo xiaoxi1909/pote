@@ -7,6 +7,8 @@ import {
   LibraryStore,
   SCHEMA_VERSION,
   TABLE_NAMES,
+  VOICE_PRESETS,
+  analyzeProseRhythm,
   assignSparkAxes,
   auditSparkCard,
   callChat,
@@ -642,6 +644,8 @@ describe("@novelos/core multi-model config & spark seeds", () => {
           });
         } else if (sys.includes("完整一章正文")) {
           content = "周四上午九点四十，老陈把灰色面包车停进民政局后巷第二个车位。副驾上摊着记满时间戳的便签和两部旧手机。他不急着打电话，先把表翻扣在座垫上。".repeat(20);
+        } else if (sys.includes("严谨的场记速记员")) {
+          content = "- 9:38 老陈停进第二个车位\n- 9:50 女方进大厅\n- 10:12 男方敲窗问价";
         } else if (sys.includes("真人口吻连载正文")) {
           content = "说白了这活儿干的就是熬人，谁先绷不住谁就掏腰包，老陈那天把车停进后巷第二个车位的时候连早饭都没顾上吃，口袋里还剩两张打印店的收据。".repeat(8);
         } else if (sys.includes("真正有活人呼吸感的小说正文")) {
@@ -727,10 +731,15 @@ describe("@novelos/core multi-model config & spark seeds", () => {
 
       const hm = await humanizeChapter(store, provider, book.slug, ch1.id, {
         voice: "street_dry",
+        mode: "rebeat",
         styleSample: "这年头办事儿都讲究个先后，嘴上越客气心里盘算越细。",
       });
       expect(hm.humanized).toContain("连早饭都没顾上吃");
       expect(hm.chapter.rev).toBe(3);
+
+      const rhythm = analyzeProseRhythm("今天礼拜三，biasanya这个钟点该来电话了。他说行。这事儿其实没你想得那么复杂，就是谁先沉不住气谁先掏钱罢了。");
+      expect(rhythm.foreignTokens).toContain("biasanya");
+      expect(VOICE_PRESETS.street_dry.label).toBe("市井冷幽默");
     } finally {
       store.closeAll();
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
