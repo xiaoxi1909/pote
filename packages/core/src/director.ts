@@ -214,6 +214,127 @@ const FACT_AUDIT_SYSTEM = `你是专门做“发稿前最后一道冷眼核查�
 每条 issue 必须逐字引用原文作为 quote，并给出可直接照改的 fixHint。
 返回严格 JSON：{"score":1-10,"summary":"一句总评","checkedLedger":"核账过程","issues":[{"kind":"...","severity":"high|medium|low","quote":"原文","problem":"问题","fixHint":"改法"}]}。`;
 
+export const OPENING_ARCHETYPES = [
+  {
+    key: "collision",
+    label: "① 吃瓜撞车",
+    trigger: "完了，两头要爆了！",
+    rule: "两个自以为演得天衣无缝的人，先后找上主角或踩进同一个局，读者手里同时握着两边底牌等着看烟花。",
+  },
+  {
+    key: "counter_rule",
+    label: "② 反常识规矩",
+    trigger: "竟然还能这么干？",
+    rule: "先甩一条离谱但细想巨有道理的人情/行业潜规则，下一句立刻撞上一个正正踩进规矩的奇葩客人。",
+  },
+  {
+    key: "uncanny_detail",
+    label: "③ 不对劲细节",
+    trigger: "等等，这里有鬼！",
+    rule: "九成都是日常平常事，突然漏出一个逻辑说不通、或者刺进主角私人旧账的诡异/扎心小细节。",
+  },
+  {
+    key: "instant_expose",
+    label: "④ 极速装逼翻车",
+    trigger: "哈哈哈活该！",
+    rule: "前两句把深情、体面、清白演到满分，第三句一个极普通的小证据当场把皮扒下来。",
+  },
+  {
+    key: "savage_turn",
+    label: "⑤ 憋屈狠反杀",
+    trigger: "爽！换我也想这么干！",
+    rule: "对面嚣张压价或威胁到脸上，主角不吵不闹，顺手掏出对方最怕见光的那张底牌反手绝杀。",
+  },
+  {
+    key: "wicked_win",
+    label: "⑥ 邪门第一单",
+    trigger: "我也想要这本事！",
+    rule: "直接展示主角用一种市井聪明或邪门手艺，三言两语从精明人手里轻松赚到一笔离谱的钱/信息。",
+  },
+] as const;
+
+export interface OpeningHookCard {
+  archetype: string;
+  label: string;
+  readerTrigger: string;
+  opening: string;
+  nextBeat: string;
+}
+
+const OpeningHooksSchema = z.object({
+  hooks: z
+    .array(
+      z.object({
+        archetype: z.string().min(1),
+        label: z.string().min(1),
+        readerTrigger: z.string().min(1),
+        opening: z.string().min(1),
+        nextBeat: z.string().min(1),
+      }),
+    )
+    .min(6)
+    .max(6),
+});
+
+const OPENING_HOOKS_SYSTEM = `你是专门救活“无聊开篇”的网文金牌责编。
+切记：**冲突大/倒计时/堵路/办手续 ≠ 有趣！**
+“有趣（让人有兴趣）”来自 **零门槛的人性戏剧感**：让人第一眼就想笑、想吃瓜、想骂一句活该、或者心里咯噔一下倒吸一口凉气。
+
+硬准则：
+1. **彻底甩掉枯燥业务流程术语**（不要围绕什么排位费、特快通道、查勘号、几百块定金加减计算器展开！）；
+2. 用普通人一秒听懂的 **人情、面子、谎言、私心、报应、尴尬、私人旧账** 开场；
+3. 按要求严格生成 **6 种完全不同原型** 的 120–180 字强兴趣开头，腔调松弛鲜活，像老作者茶馆讲故事，绝不端着写朗诵腔或简历式介绍；
+4. \`nextBeat\` 用一句话交代“紧接着下一秒会发生什么，逼着人非点下一页不可”。
+返回严格 JSON：{"hooks":[{"archetype":"...","label":"...","readerTrigger":"读者瞬间冒出的念头","opening":"120-180字完整开头","nextBeat":"下一秒推进"}]}。`;
+
+export async function suggestOpeningHooks(
+  store: LibraryStore,
+  provider: ModelProvider,
+  slug: string,
+  extraHint = "",
+): Promise<{ hooks: OpeningHookCard[]; providerName: string; model: string }> {
+  const detail = store.getBookDetail(slug);
+  if (!detail) throw new Error(`Book not found: ${slug}`);
+  const c = detail.contract;
+  const archetypeLines = OPENING_ARCHETYPES.map(
+    (a) => `- ${a.key}（${a.label}｜读者念头：${a.trigger}）：${a.rule}`,
+  ).join("\n");
+
+  const userPrompt = [
+    `书名：《${detail.book.title}》${detail.book.genre ? `（${detail.book.genre}）` : ""}`,
+    c ? `核心点子：${c.hook}` : "",
+    c?.protagonist_flaw ? `主角处境/痛点：${c.protagonist_flaw}` : "",
+    c?.antagonist ? `主要对头：${c.antagonist}` : "",
+    detail.entities.length > 0
+      ? `已有主要人物：${detail.entities.slice(0, 6).map((e) => `${e.name}(${e.public_brief.slice(0, 30)})`).join("；")}`
+      : "",
+    extraHint.trim() ? `\n【作者特别想找的味道/吐槽】\n${extraHint.trim()}` : "",
+    `\n请严格按以下 6 种原型各写 1 版截然不同、**真让人有兴趣往下看**的开篇试吃（不要照抄原梗里的繁琐算账与手续流程）：\n${archetypeLines}`,
+    `\n返回严格 JSON（共 6 条）。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const res = await callStructured(
+    provider,
+    OPENING_HOOKS_SYSTEM,
+    userPrompt,
+    OpeningHooksSchema,
+    {
+      temperature: 0.82,
+      maxTokens: 12288,
+      timeoutMs: 120_000,
+      label: `M2 6大开篇原型试吃（《${detail.book.title}》）`,
+    },
+  );
+
+  return {
+    hooks: res.data.hooks,
+    providerName: res.providerName,
+    model: res.model,
+  };
+}
+
 export interface BlindReadReport {
   keepReadingScore: number;
   dropOffQuote: string;

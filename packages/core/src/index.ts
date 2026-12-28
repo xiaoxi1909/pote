@@ -143,6 +143,7 @@ export type {
 } from "./refract.js";
 
 export {
+  OPENING_ARCHETYPES,
   VOICE_PRESETS,
   analyzeProseRhythm,
   applyChapterFixes,
@@ -156,6 +157,7 @@ export {
   humanizeChapter,
   rewriteSelection,
   suggestChapterDirections,
+  suggestOpeningHooks,
 } from "./director.js";
 export type {
   AppliedFixItem,
@@ -167,6 +169,7 @@ export type {
   ChapterFactIssue,
   DirectorContextBundle,
   HumanizeResult,
+  OpeningHookCard,
   ProseRhythmReport,
   RewriteSelectionResult,
   TwoPassDraftResult,

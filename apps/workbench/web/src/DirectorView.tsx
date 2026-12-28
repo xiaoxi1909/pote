@@ -92,6 +92,18 @@ export function DirectorView(props: DirectorViewProps) {
     [detail],
   );
 
+  // Step 0: 6 opening-hook archetype tasters (focus on fun/human interest, zero boring admin flow!)
+  const [openingHooks, setOpeningHooks] = useState<
+    Array<{
+      archetype: string;
+      label: string;
+      readerTrigger: string;
+      opening: string;
+      nextBeat: string;
+    }>
+  >([]);
+  const [loadingHooks, setLoadingHooks] = useState(false);
+
   // Step 1: 3-way directions
   const [authorHint, setAuthorHint] = useState("");
   const [directions, setDirections] = useState<ChapterDirection[]>([]);
@@ -171,6 +183,7 @@ export function DirectorView(props: DirectorViewProps) {
 
   useEffect(() => {
     const anyBusy =
+      loadingHooks ||
       loadingDirs ||
       drafting ||
       rewriting ||
@@ -180,11 +193,12 @@ export function DirectorView(props: DirectorViewProps) {
       blindReading ||
       applyingFixIdx !== null;
     onBusyChange?.(anyBusy);
-  }, [loadingDirs, drafting, rewriting, bookkeeping, humanizing, auditing, blindReading, applyingFixIdx, onBusyChange]);
+  }, [loadingHooks, loadingDirs, drafting, rewriting, bookkeeping, humanizing, auditing, blindReading, applyingFixIdx, onBusyChange]);
 
   // Sync outline fields when switching chapter
   useEffect(() => {
     setDirections([]);
+    setOpeningHooks([]);
     setRewritePreview(null);
     setSelRange(null);
     setFactAudit(null);
@@ -206,6 +220,47 @@ export function DirectorView(props: DirectorViewProps) {
         .filter(Boolean),
     [planBeatsText],
   );
+
+  const handleGenerateOpeningHooks = async () => {
+    if (!selectedSlug) return;
+    setLoadingHooks(true);
+    try {
+      const res = await fetch("/api/director/openings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: selectedSlug, extraHint: authorHint }),
+      });
+      const data = (await res.json()) as {
+        hooks?: typeof openingHooks;
+        error?: string;
+      };
+      if (!res.ok || !data.hooks) throw new Error(data.error ?? "生成开篇试吃失败");
+      setOpeningHooks(data.hooks);
+      onNotify("已生成 6 种不同原型的开篇试吃，挑一个真觉得有趣的再开写！");
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setLoadingHooks(false);
+      onTraceRefresh();
+    }
+  };
+
+  const applyOpeningHook = (hook: (typeof openingHooks)[number]) => {
+    onChapterContentChange(hook.opening.trim());
+    setPlanGoal(`从「${hook.label}」开场直接切入，甩掉枯燥业务流程，把人性反差和看点拉满`);
+    setPlanHook(hook.nextBeat);
+    setPlanBeatsText(
+      [
+        `直接以这段开头落笔：${hook.opening.replace(/\s+/g, " ").slice(0, 90)}…`,
+        `紧接着推进：${hook.nextBeat}`,
+        "让当事人亮出真正舍不得丢的脸面/利益/底牌，引发当场反差或翻车",
+        "章末落在一个更扎心或更想吃瓜的新悬念上",
+      ].join("\n"),
+    );
+    setDraftNote(`开篇严格沿用这段「${hook.label}」开头往下顺接，不要退回枯燥办事算账流程！`);
+    setPlanOpen(true);
+    onNotify(`已锁定「${hook.label}」开头并填入细纲，点「② 一键脱稿生成整章」就能扩成整章`);
+  };
 
   const handleGenerateDirections = async () => {
     if (!selectedSlug || !activeChapter) return;
@@ -1018,14 +1073,21 @@ export function DirectorView(props: DirectorViewProps) {
                 </div>
               </div>
 
-              <div className="control-row" style={{ gap: 8, marginBottom: directions.length > 0 || planOpen ? 12 : 0 }}>
+              <div className="control-row" style={{ gap: 8, marginBottom: openingHooks.length > 0 || directions.length > 0 || planOpen ? 12 : 0, flexWrap: "wrap" }}>
                 <input
                   className="input"
-                  style={{ flex: 1 }}
-                  placeholder="可选：告诉导演这章你想看到什么（如：让男方先慌、把按分钟计费第一次真算出来）"
+                  style={{ flex: 1, minWidth: 200 }}
+                  placeholder="可选：写你想找的感觉（如：别写算账流程，要更狠更搞笑/让人心里咯噔一下）"
                   value={authorHint}
                   onChange={(e) => setAuthorHint(e.target.value)}
                 />
+                <button
+                  className="btn btn-sm btn-sage"
+                  disabled={loadingHooks}
+                  onClick={() => void handleGenerateOpeningHooks()}
+                >
+                  {loadingHooks ? "试吃生成中…" : "试吃 6 种开篇"}
+                </button>
                 <button
                   className="btn btn-sm"
                   disabled={loadingDirs}
@@ -1034,6 +1096,53 @@ export function DirectorView(props: DirectorViewProps) {
                   {loadingDirs ? "构思 3 条走势中…" : "① 给 3 个方向"}
                 </button>
               </div>
+
+              {/* 6 Opening-Hook Archetype Tasters */}
+              {openingHooks.length > 0 && (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                    gap: 10,
+                    marginBottom: 14,
+                  }}
+                >
+                  {openingHooks.map((hk, i) => (
+                    <div
+                      key={i}
+                      style={{
+                        background: "var(--surface)",
+                        border: "1px solid var(--border)",
+                        borderRadius: 10,
+                        padding: 12,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 6,
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <div className="row-between" style={{ gap: 6 }}>
+                        <strong>{hk.label}</strong>
+                        <span className="badge">{hk.readerTrigger}</span>
+                      </div>
+                      <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.7, fontSize: 13 }}>
+                        {hk.opening}
+                      </div>
+                      <div style={{ color: "var(--ink-soft)", lineHeight: 1.45 }}>
+                        <strong>下一秒：</strong>
+                        {hk.nextBeat}
+                      </div>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        style={{ marginTop: "auto" }}
+                        onClick={() => applyOpeningHook(hk)}
+                      >
+                        这个有意思 → 用它当开头
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {/* 3 Directions Cards */}
               {directions.length > 0 && (

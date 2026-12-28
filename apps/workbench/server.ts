@@ -31,6 +31,7 @@ import {
   saveLaunchPackToStore,
   saveModelsConfig,
   suggestChapterDirections,
+  suggestOpeningHooks,
   testProvider,
   toPublicModelsConfig,
   type DistilledTension,
@@ -624,6 +625,20 @@ async function handleApi(
       detail: store.getBookDetail(slug),
       books: store.listBooks(),
     });
+    return true;
+  }
+
+  // M2 本章导演台: 6 opening-hook archetype tasters (strip boring admin flow, focus on human interest!)
+  if (method === "POST" && pathname === "/api/director/openings") {
+    const body = await readJsonBody<{ slug: string; extraHint?: string }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark") ?? getProviderForRole(models, "draft");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先在「模型设置」中配置并启用模型 API Key" });
+      return true;
+    }
+    const result = await suggestOpeningHooks(store, provider, body.slug, body.extraHint ?? "");
+    sendJson(res, 200, result);
     return true;
   }
 
