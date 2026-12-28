@@ -743,13 +743,14 @@ export function formatNovelParagraphs(text: string): string {
     const line = rawLine.trim();
     if (!line) continue;
 
-    // Split ONLY outside quotes:
-    // 1) Closing quote followed immediately by another opening quote: ”“ -> ”\n“
-    // 2) Sentence terminator + closing quote followed by narration/next speaker: ”他... -> ”\n他...
-    // 3) Sentence terminator followed by opening quote starting a new turn: 。“ -> 。\n“
+    // Smart Chinese web-novel breaks (never splits a speaker's quote from their own action tag like `他说，“...”`):
+    // 1) Closing quote directly followed by another opening quote: ”“ -> ”\n“
+    // 2) Sentence terminator followed by an opening quote starting a new turn: 。“ -> 。\n“
+    //    (skip when preceded by a dialogue tag comma `，` — those stay joined)
+    // 3) Closing quote + sentence end followed by narration that does NOT lead into the same speaker's next quote
     const split = line
       .replace(/”\s*“/g, "”\n“")
-      .replace(/([。！？!?]”)\s*(?=[^\s”’）)])/g, "$1\n")
+      .replace(/([。！？!?]”)\s*(?![^。\n]{0,18}[，,：:]\s*“)(?=[^\s”’）)])/g, "$1\n")
       .replace(/([。！？!?])\s*(?=“)/g, "$1\n");
 
     for (const part of split.split("\n")) {

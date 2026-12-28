@@ -560,13 +560,21 @@ export function DirectorView(props: DirectorViewProps) {
   const handleFormatParagraphs = () => {
     const raw = chapterContent.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
     if (!raw) return;
+
+    // Also re-merge mistakenly split attribution lines like:
+    // "“我还没想好。”\n\n他顿了顿，“女方叫了律师。”" -> single cohesive paragraph
+    const preMerged = raw.replace(
+      /([。！？!?]”)\s*\n+\s*([^“\n]{1,18}[，,：:]\s*“)/g,
+      "$1$2",
+    );
+
     const out: string[] = [];
-    for (const lineRaw of raw.split("\n")) {
+    for (const lineRaw of preMerged.split("\n")) {
       const line = lineRaw.trim();
       if (!line) continue;
       const split = line
         .replace(/”\s*“/g, "”\n“")
-        .replace(/([。！？!?]”)\s*(?=[^\s”’）)])/g, "$1\n")
+        .replace(/([。！？!?]”)\s*(?![^。\n]{0,18}[，,：:]\s*“)(?=[^\s”’）)])/g, "$1\n")
         .replace(/([。！？!?])\s*(?=“)/g, "$1\n");
       for (const p of split.split("\n")) {
         const t = p.trim();
@@ -574,8 +582,14 @@ export function DirectorView(props: DirectorViewProps) {
       }
     }
     const formatted = out.join("\n\n");
+    const changed = formatted !== chapterContent.trim();
     onChapterContentChange(formatted);
-    onNotify(`已自动整理对话与段落换行（共 ${out.length} 段），记得点「保存正文」`, "ok");
+    onNotify(
+      changed
+        ? `已整理对话与段落（合并碎行、拆开粘连，共 ${out.length} 段），记得点「保存正文」`
+        : `排版已经很清爽啦（共 ${out.length} 段）`,
+      "ok",
+    );
   };
 
   const handleResolveCandidate = async (candidateId: string, decision: "accepted" | "rejected") => {

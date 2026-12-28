@@ -776,8 +776,8 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(fixed.chapter.content).toContain("只差三十二分钟");
       expect(fixed.chapter.rev).toBe(4);
 
-      const formatted = formatNovelParagraphs("老陈点点头。“多少钱？”“一千八。”他推过报价单。");
-      expect(formatted).toContain("老陈点点头。\n\n“多少钱？”\n\n“一千八。”\n\n他推过报价单。");
+      const formatted = formatNovelParagraphs("老陈点点头。“多少钱？”“一千八。”他推过报价单。“定金呢？”他顿了顿，“两百。”");
+      expect(formatted).toContain("老陈点点头。\n\n“多少钱？”\n\n“一千八。”\n\n他推过报价单。\n\n“定金呢？”他顿了顿，“两百。”");
     } finally {
       store.closeAll();
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
