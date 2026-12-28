@@ -18,12 +18,14 @@ import {
   saveBrowserDirectMode,
   saveBrowserKey,
 } from "./browser-ai";
+import { DirectorView } from "./DirectorView";
 import { TraceDrawer } from "./TraceDrawer";
 import {
   api,
   type AiTraceEntry,
   type AppStatePayload,
   type BookDetail,
+  type BookSummary,
   type DistillResult,
   type DistilledTension,
   type EntryMode,
@@ -135,6 +137,10 @@ export function App() {
   const [traceOpen, setTraceOpen] = useState(false);
   const [traces, setTraces] = useState<AiTraceEntry[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [directorBusy, setDirectorBusy] = useState(false);
+  const [newBookGenre, setNewBookGenre] = useState("");
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [cardDraft, setCardDraft] = useState<SparkCard | null>(null);
 
   const showToast = useCallback(
     (text: string, kind: "ok" | "error" | "info" = "info") => {
@@ -156,6 +162,7 @@ export function App() {
       sparkBusy ||
       seedBusy ||
       launchBusy ||
+      directorBusy ||
       batchAuditing ||
       testingId !== null ||
       Object.values(growingIds).some(Boolean) ||
@@ -167,6 +174,7 @@ export function App() {
       sparkBusy,
       seedBusy,
       launchBusy,
+      directorBusy,
       batchAuditing,
       testingId,
       growingIds,
@@ -760,6 +768,23 @@ export function App() {
       showToast((err as Error).message, "error");
     } finally {
       setRepairingIds((prev) => ({ ...prev, [card.id]: false }));
+    }
+  };
+
+  const handleSaveCardEdit = async () => {
+    if (!cardDraft) return;
+    const saved: SparkCard = { ...cardDraft, title: displayTitle(cardDraft.title) };
+    setSparks((prev) => prev.map((c) => (c.id === saved.id ? saved : c)));
+    setEditingCardId(null);
+    setCardDraft(null);
+    try {
+      await api("/api/sparks/update", {
+        method: "POST",
+        body: JSON.stringify({ cardId: saved.id, card: saved }),
+      });
+      showToast(`已保存手改《${saved.title}》`, "ok");
+    } catch {
+      showToast("已更新界面；如在纯浏览器模式下刷新前记得开书", "info");
     }
   };
 
@@ -1690,6 +1715,20 @@ export function App() {
                             </button>
                           )}
                           <button
+                            className="btn btn-sm"
+                            onClick={() => {
+                              if (editingCardId === card.id) {
+                                setEditingCardId(null);
+                                setCardDraft(null);
+                              } else {
+                                setEditingCardId(card.id);
+                                setCardDraft(JSON.parse(JSON.stringify(card)) as SparkCard);
+                              }
+                            }}
+                          >
+                            {editingCardId === card.id ? "取消手改" : "手改"}
+                          </button>
+                          <button
                             className={`btn btn-sm ${isMixed ? "btn-sage" : ""}`}
                             onClick={() => toggleMix(card.id)}
                           >
@@ -1705,6 +1744,126 @@ export function App() {
                             吐槽
                           </button>
                         </div>
+
+                        {editingCardId === card.id && cardDraft && (
+                          <div
+                            style={{
+                              marginTop: 12,
+                              padding: 12,
+                              borderRadius: 10,
+                              border: "1px solid var(--border)",
+                              background: "var(--surface-muted)",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 8,
+                              fontSize: 12.5,
+                            }}
+                          >
+                            <div style={{ fontWeight: 700 }}>直接手改这张卡（改两个字/数字，不烧 AI 重写）</div>
+                            <input
+                              className="input"
+                              placeholder="书名"
+                              value={cardDraft.title}
+                              onChange={(e) => setCardDraft({ ...cardDraft, title: e.target.value })}
+                            />
+                            <input
+                              className="input"
+                              placeholder="一句话卖点"
+                              value={cardDraft.hook}
+                              onChange={(e) => setCardDraft({ ...cardDraft, hook: e.target.value })}
+                            />
+                            <label>
+                              <div style={{ color: "var(--ink-soft)", marginBottom: 3 }}>开场第一幕</div>
+                              <textarea
+                                className="textarea"
+                                style={{ width: "100%", minHeight: 74 }}
+                                value={cardDraft.opening200}
+                                onChange={(e) => setCardDraft({ ...cardDraft, opening200: e.target.value })}
+                              />
+                            </label>
+                            <label>
+                              <div style={{ color: "var(--ink-soft)", marginBottom: 3 }}>第 3 章爽点</div>
+                              <textarea
+                                className="textarea"
+                                style={{ width: "100%", minHeight: 68 }}
+                                value={cardDraft.ch3Payoff}
+                                onChange={(e) => setCardDraft({ ...cardDraft, ch3Payoff: e.target.value })}
+                              />
+                            </label>
+                            <label>
+                              <div style={{ color: "var(--ink-soft)", marginBottom: 3 }}>核心代价</div>
+                              <textarea
+                                className="textarea"
+                                style={{ width: "100%", minHeight: 56 }}
+                                value={cardDraft.costAndLimit}
+                                onChange={(e) => setCardDraft({ ...cardDraft, costAndLimit: e.target.value })}
+                              />
+                            </label>
+                            <label>
+                              <div style={{ color: "var(--ink-soft)", marginBottom: 3 }}>长线升级线</div>
+                              <textarea
+                                className="textarea"
+                                style={{ width: "100%", minHeight: 56 }}
+                                value={cardDraft.longArcEngine ?? ""}
+                                onChange={(e) => setCardDraft({ ...cardDraft, longArcEngine: e.target.value })}
+                              />
+                            </label>
+                            {cardDraft.threeGates && (
+                              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                                <textarea
+                                  className="textarea"
+                                  style={{ minHeight: 60 }}
+                                  placeholder="初期"
+                                  value={cardDraft.threeGates.early}
+                                  onChange={(e) =>
+                                    setCardDraft({
+                                      ...cardDraft,
+                                      threeGates: { ...cardDraft.threeGates!, early: e.target.value },
+                                    })
+                                  }
+                                />
+                                <textarea
+                                  className="textarea"
+                                  style={{ minHeight: 60 }}
+                                  placeholder="中期"
+                                  value={cardDraft.threeGates.mid}
+                                  onChange={(e) =>
+                                    setCardDraft({
+                                      ...cardDraft,
+                                      threeGates: { ...cardDraft.threeGates!, mid: e.target.value },
+                                    })
+                                  }
+                                />
+                                <textarea
+                                  className="textarea"
+                                  style={{ minHeight: 60 }}
+                                  placeholder="后期"
+                                  value={cardDraft.threeGates.late}
+                                  onChange={(e) =>
+                                    setCardDraft({
+                                      ...cardDraft,
+                                      threeGates: { ...cardDraft.threeGates!, late: e.target.value },
+                                    })
+                                  }
+                                />
+                              </div>
+                            )}
+                            <div className="control-row" style={{ gap: 8 }}>
+                              <button className="btn btn-primary btn-sm" onClick={() => void handleSaveCardEdit()}>
+                                保存手改
+                              </button>
+                              <button
+                                className="btn btn-sm"
+                                onClick={() => {
+                                  setEditingCardId(null);
+                                  setCardDraft(null);
+                                }}
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </article>
                     );
                   })}
@@ -1798,202 +1957,45 @@ export function App() {
           </>
         )}
 
-        {/* ==================== TAB 2: BOOKS ==================== */}
+        {/* ==================== TAB 2: M2 本章导演台 ==================== */}
         {tab === "books" && (
-          <div className="books-layout">
-            <aside className="panel">
-              <h3>作品与章节</h3>
-              <div className="control-row" style={{ marginBottom: 12 }}>
-                <input
-                  className="input"
-                  style={{ width: "100%", fontSize: 13 }}
-                  placeholder="快速新建书名…"
-                  value={newBookTitle}
-                  onChange={(e) => setNewBookTitle(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void handleCreateBook();
-                  }}
-                />
-                <button className="btn btn-sm" style={{ width: "100%" }} onClick={() => void handleCreateBook()}>
-                  ＋ 新建空白书
-                </button>
-              </div>
-
-              {(state?.books ?? []).map((b) => (
-                <button
-                  key={b.slug}
-                  className={`list-item ${activeBook?.book.slug === b.slug ? "active" : ""}`}
-                  onClick={() => void selectBook(b.slug)}
-                >
-                  <span className="list-item-title">《{b.title}》</span>
-                  <span className="list-item-sub">
-                    {b.chapterCount} 章 · {b.totalWords} 字
-                  </span>
-                </button>
-              ))}
-
-              {activeBook && (
-                <>
-                  <h3 style={{ marginTop: 18 }}>目录</h3>
-                  {activeBook.chapters.map((ch) => (
-                    <button
-                      key={ch.id}
-                      className={`list-item ${ch.id === activeChapterId ? "active" : ""}`}
-                      onClick={() => selectChapter(ch.id)}
-                    >
-                      <span className="list-item-title">
-                        第{ch.chapter_no}章 {ch.title}
-                      </span>
-                      <span className="list-item-sub">
-                        {ch.word_count} 字 · v{ch.rev}
-                      </span>
-                    </button>
-                  ))}
-                  <div className="control-row" style={{ marginTop: 10 }}>
-                    <input
-                      className="input"
-                      style={{ width: "100%", fontSize: 13 }}
-                      placeholder="新章标题…"
-                      value={newChapterTitle}
-                      onChange={(e) => setNewChapterTitle(e.target.value)}
-                    />
-                    <button className="btn btn-sm" style={{ width: "100%" }} onClick={() => void handleCreateChapter()}>
-                      ＋ 新建章节
-                    </button>
-                    <button className="btn btn-sm btn-ghost" style={{ width: "100%" }} onClick={() => void handleExportBook()}>
-                      导出整书 Markdown
-                    </button>
-                  </div>
-                </>
-              )}
-            </aside>
-
-            <section className="panel">
-              {!activeBook || !activeChapter ? (
-                <div className="empty-state">
-                  <p>还没有打开的章节</p>
-                  <button className="btn btn-primary" onClick={() => setTab("spark")}>
-                    去灵感发散台一键开书
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="editor-header">
-                    <input
-                      className="editor-title-input"
-                      value={editTitle}
-                      onChange={(e) => {
-                        setEditTitle(e.target.value);
-                        setDirty(true);
-                      }}
-                    />
-                    <span className={`badge ${dirty ? "amber" : "sage"}`}>
-                      {dirty ? "未保存" : `已落盘 v${activeChapter.rev}`}
-                    </span>
-                    <button
-                      className="btn btn-primary btn-sm"
-                      disabled={savingChapter}
-                      onClick={() => void handleSaveChapter()}
-                    >
-                      {savingChapter ? "保存中…" : "保存 (Ctrl+S)"}
-                    </button>
-                  </div>
-                  <div style={{ fontSize: 12, color: "var(--ink-faint)", marginBottom: 12 }}>
-                    磁盘副本：{activeChapter.md_path || "保存后生成"} · {editContent.replace(/\s+/g, "").length} 字
-                  </div>
-                  <textarea
-                    className="editor-textarea"
-                    placeholder="正文从这里开始……每按一次 Ctrl+S 都会原子落盘成你本机干净的 Markdown 文件。"
-                    value={editContent}
-                    onChange={(e) => {
-                      setEditContent(e.target.value);
-                      setDirty(true);
-                    }}
-                  />
-                </>
-              )}
-            </section>
-
-            <aside className="panel">
-              <h3>故事记忆卡（自动整理）</h3>
-              {!activeBook ? (
-                <p style={{ fontSize: 13, color: "var(--ink-faint)" }}>选择一本书后查看设定与章纲。</p>
-              ) : (
-                <>
-                  {activeBook.contract && (
-                    <div className="mem-section">
-                      <div className="mem-card">
-                        <strong>核心脑洞</strong>
-                        {activeBook.contract.hook}
-                      </div>
-                      <div className="mem-card">
-                        <strong>主角欲望 / 缺陷</strong>
-                        {activeBook.contract.protagonist_desire} / {activeBook.contract.protagonist_flaw}
-                      </div>
-                      <div className="mem-card">
-                        <strong>首位对手</strong>
-                        {activeBook.contract.antagonist}
-                      </div>
-                    </div>
-                  )}
-
-                  {activeBook.plans.length > 0 && (
-                    <div className="mem-section">
-                      <h3>前 3 章章纲（规划态）</h3>
-                      {activeBook.plans.map((pl) => (
-                        <div key={pl.id} className="mem-card">
-                          <strong>第{pl.chapter_no ?? "?"}章 {pl.title}</strong>
-                          <div>目标：{pl.goal}</div>
-                          <div>转折：{pl.turn}</div>
-                          <div>钩子：{pl.hook}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {activeBook.entities.length > 0 && (
-                    <div className="mem-section">
-                      <h3>人物 / 规则 / 地点</h3>
-                      {activeBook.entities.map((ent) => (
-                        <div key={ent.id} className="mem-card">
-                          <strong>
-                            {ent.name}{" "}
-                            <span className="badge">{ENTITY_KIND_LABELS[ent.kind] ?? ent.kind}</span>{" "}
-                            {ent.canon_level === "fog" && <span className="badge amber">留白</span>}
-                            {ent.canon_level === "hard" && <span className="badge accent">铁律</span>}
-                          </strong>
-                          <div>{ent.public_brief}</div>
-                          {ent.scope !== "global" && (
-                            <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>作用域：{ent.scope}</div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {activeBook.promises.length > 0 && (
-                    <div className="mem-section">
-                      <h3>期待与暗线伏笔</h3>
-                      {activeBook.promises.map((pr) => (
-                        <div key={pr.id} className="mem-card">
-                          <strong>
-                            {pr.title}{" "}
-                            <span className={`badge ${pr.kind === "foreshadow" ? "amber" : "sage"}`}>
-                              {pr.kind === "foreshadow" ? "暗线伏笔" : `期待 ${pr.heat}/5`}
-                            </span>
-                            {pr.clue_quote_status === "needs_review" && (
-                              <span className="badge accent">引文待复核</span>
-                            )}
-                          </strong>
-                          <div>{pr.detail || pr.target_hint}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-            </aside>
-          </div>
+          <DirectorView
+            books={state?.books ?? []}
+            selectedSlug={activeBook?.book.slug ?? null}
+            detail={activeBook}
+            activeChapterId={activeChapterId}
+            chapterTitle={editTitle}
+            chapterContent={editContent}
+            dirty={dirty}
+            saving={savingChapter}
+            newBookTitle={newBookTitle}
+            newBookGenre={newBookGenre}
+            onNewBookTitleChange={setNewBookTitle}
+            onNewBookGenreChange={setNewBookGenre}
+            onCreateBook={() => void handleCreateBook()}
+            onOpenBook={(slug) => void selectBook(slug)}
+            onSelectChapter={(ch) => selectChapter(ch.id)}
+            onChapterTitleChange={(v) => {
+              setEditTitle(v);
+              setDirty(true);
+            }}
+            onChapterContentChange={(v) => {
+              setEditContent(v);
+              setDirty(true);
+            }}
+            onCreateChapter={() => void handleCreateChapter()}
+            onSaveChapter={() => void handleSaveChapter()}
+            onExportMarkdown={() => void handleExportBook()}
+            onDetailUpdated={(nextDetail: BookDetail, nextBooks?: BookSummary[]) => {
+              setActiveBook(nextDetail);
+              if (nextBooks) {
+                setState((prev) => (prev ? { ...prev, books: nextBooks } : prev));
+              }
+            }}
+            onNotify={(text, kind) => showToast(text, kind)}
+            onTraceRefresh={() => void fetchTraces()}
+            onBusyChange={setDirectorBusy}
+          />
         )}
 
         {/* ==================== TAB 3: SETTINGS ==================== */}

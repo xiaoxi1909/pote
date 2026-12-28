@@ -9,6 +9,8 @@ import {
   clearAiTraces,
   createBookFromSpark,
   distillFragment,
+  draftChapterTwoPass,
+  extractChapterBookkeeping,
   generateAiSeeds,
   generateSparks,
   getProviderForRole,
@@ -20,9 +22,11 @@ import {
   pulseSparks,
   readRuntimeConfig,
   repairSparkCard,
+  rewriteSelection,
   rollSeeds,
   saveLaunchPackToStore,
   saveModelsConfig,
+  suggestChapterDirections,
   testProvider,
   toPublicModelsConfig,
   type DistilledTension,
@@ -566,6 +570,158 @@ async function handleApi(
     }>(req);
     const result = store.saveChapter(slug, chapterId, body);
     sendJson(res, 200, { ...result, detail: store.getBookDetail(slug) });
+    return true;
+  }
+
+  // M2 本章导演台: upsert chapter plan / beats
+  const planSaveMatch = pathname.match(/^\/api\/books\/([^/]+)\/plans$/);
+  if (method === "POST" && planSaveMatch?.[1]) {
+    const slug = decodeURIComponent(planSaveMatch[1]);
+    const body = await readJsonBody<{
+      chapterNo: number;
+      volumeNo?: number;
+      title: string;
+      goal?: string;
+      conflict?: string;
+      turn?: string;
+      hook?: string;
+      beats?: string[];
+      status?: "idea" | "active" | "diverged" | "done" | "dropped";
+    }>(req);
+    const plan = store.upsertPlan(slug, {
+      scope: "chapter",
+      refKey: `ch-${body.chapterNo}`,
+      volumeNo: body.volumeNo ?? 1,
+      chapterNo: body.chapterNo,
+      title: body.title.trim() || `第${body.chapterNo}章`,
+      goal: body.goal ?? "",
+      conflict: body.conflict ?? "",
+      turn: body.turn ?? "",
+      hook: body.hook ?? "",
+      beats: Array.isArray(body.beats) ? body.beats.filter((b) => b.trim()) : [],
+      status: body.status ?? "active",
+    });
+    sendJson(res, 200, { plan, detail: store.getBookDetail(slug) });
+    return true;
+  }
+
+  // M2 本章导演台: resolve pending candidate (accept -> story_events / promises / entities)
+  const candResolveMatch = pathname.match(/^\/api\/books\/([^/]+)\/candidates\/([^/]+)\/resolve$/);
+  if (method === "POST" && candResolveMatch?.[1] && candResolveMatch[2]) {
+    const slug = decodeURIComponent(candResolveMatch[1]);
+    const candidateId = decodeURIComponent(candResolveMatch[2]);
+    const body = await readJsonBody<{
+      decision: "accepted" | "rejected";
+      reason?: string;
+    }>(req);
+    const resolved = store.resolveCandidate(slug, candidateId, body.decision, body.reason ?? "");
+    sendJson(res, 200, {
+      ...resolved,
+      detail: store.getBookDetail(slug),
+      books: store.listBooks(),
+    });
+    return true;
+  }
+
+  // M2 本章导演台: 3-way chapter directions
+  if (method === "POST" && pathname === "/api/director/directions") {
+    const body = await readJsonBody<{
+      slug: string;
+      chapterNo: number;
+      authorHint?: string;
+    }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "draft") ?? getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先在「模型设置」中配置并启用模型 API Key" });
+      return true;
+    }
+    const result = await suggestChapterDirections(
+      store,
+      provider,
+      body.slug,
+      body.chapterNo,
+      body.authorHint ?? "",
+    );
+    sendJson(res, 200, result);
+    return true;
+  }
+
+  // M2 本章导演台: 2-pass chapter draft (skeleton -> cinema polish)
+  if (method === "POST" && pathname === "/api/director/draft") {
+    const body = await readJsonBody<{
+      slug: string;
+      chapterId: string;
+      planOverride?: {
+        title?: string;
+        goal?: string;
+        conflict?: string;
+        turn?: string;
+        hook?: string;
+        beats?: string[];
+      };
+      authorNote?: string;
+      skipPolish?: boolean;
+    }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "draft") ?? getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先在「模型设置」中配置并启用模型 API Key" });
+      return true;
+    }
+    const result = await draftChapterTwoPass(store, provider, body.slug, body.chapterId, {
+      ...(body.planOverride ? { planOverride: body.planOverride } : {}),
+      ...(body.authorNote ? { authorNote: body.authorNote } : {}),
+      ...(body.skipPolish !== undefined ? { skipPolish: body.skipPolish } : {}),
+    });
+    sendJson(res, 200, {
+      ...result,
+      detail: store.getBookDetail(body.slug),
+      books: store.listBooks(),
+    });
+    return true;
+  }
+
+  // M2 本章导演台: selection-only rewrite
+  if (method === "POST" && pathname === "/api/director/rewrite") {
+    const body = await readJsonBody<{
+      slug: string;
+      chapterNo: number;
+      beforeContext: string;
+      selectedText: string;
+      afterContext: string;
+      note: string;
+    }>(req);
+    if (!body.selectedText?.trim()) {
+      sendJson(res, 400, { error: "请先在正文里选中要修改的片段" });
+      return true;
+    }
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "draft") ?? getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先在「模型设置」中配置并启用模型 API Key" });
+      return true;
+    }
+    const result = await rewriteSelection(store, provider, body.slug, body);
+    sendJson(res, 200, { ...result, taste: store.readTaste() });
+    return true;
+  }
+
+  // M2 本章导演台: end-of-chapter silent bookkeeping (3-line summary + <=3 candidates)
+  if (method === "POST" && pathname === "/api/director/bookkeep") {
+    const body = await readJsonBody<{ slug: string; chapterId: string }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "ledger") ?? getProviderForRole(models, "draft") ?? getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先在「模型设置」中配置并启用模型 API Key" });
+      return true;
+    }
+    const result = await extractChapterBookkeeping(store, provider, body.slug, body.chapterId);
+    sendJson(res, 200, {
+      ...result,
+      detail: store.getBookDetail(body.slug),
+      books: store.listBooks(),
+    });
     return true;
   }
 

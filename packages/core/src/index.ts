@@ -50,6 +50,7 @@ export type {
   CandidateRow,
   ChapterRow,
   EntityCardRow,
+  MemorySummaryRow,
   PromiseRow,
   StoryContractRow,
   StoryEventRow,
@@ -140,6 +141,21 @@ export type {
   LivingSeed,
   PulseInput,
 } from "./refract.js";
+
+export {
+  buildChapterContext,
+  draftChapterTwoPass,
+  extractChapterBookkeeping,
+  rewriteSelection,
+  suggestChapterDirections,
+} from "./director.js";
+export type {
+  BookkeepResult,
+  ChapterDirection,
+  DirectorContextBundle,
+  RewriteSelectionResult,
+  TwoPassDraftResult,
+} from "./director.js";
 
 export const CORE_VERSION = "0.2.0-m1";
 

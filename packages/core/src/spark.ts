@@ -354,17 +354,22 @@ const EXPAND_SYSTEM = `你是追求阅读快感、因果严密、人物有血有
 - ch50DeathTrap：诚实指出长线推进时最容易变薄或跑偏的风险点。
 全程使用自然流畅的中文，标题不加书名号。`;
 
-const AUDIT_SYSTEM = `你是一位冷酷、较真、专挑硬伤的资深网文审稿编辑。你不讨好作者，只以事实和因果为准绳，逐字核查这张故事火花卡的 5 类问题：
-1. logic_contradiction（前后穿帮）：载具/空间/地点/身份/时间线是否前后打架（例如前文公交车后文铁轨、前文昨夜初发后文“昨天已发生”）？
+const AUDIT_SYSTEM = `你是一位冷酷、较真、但不吹毛求疵的资深网文审稿编辑。你不讨好作者，只以事实和因果为准绳，核查这张故事火花卡的 5 类**真实硬伤**：
+1. logic_contradiction（前后穿帮）：载具/空间/地点/身份/时间线/金额是否前后打架（例如前文十点半到后文九点五十、协议离婚与法院调解庭混用）？
 2. rule_self_break（设定自打脸）：一句话卖点或核心规则有没有在开场或第 3 章里被自己违背？
-3. payoff_mismatch（因果写反/爽点脱节）：收钱与赔钱方向有没有写反？第 3 章回报是不是靠现实维权凑数、或者跟核心设定毫无关系？
-4. cliche_echo（同质撞梗）：代价或母题有没有和近两批已生成的火花卡高度撞车，或者落入常见模板？
+3. payoff_mismatch（因果写反/爽点脱节）：收钱与赔钱方向有没有写反？第 3 章回报是不是和核心设定脱节？
+4. cliche_echo（同质撞梗）：核心机制或代价是否和近两批已生成的火花卡高度雷同？
 5. arc_dead_end（单元剧死胡同）：长线发动机是否真的能越滚越大，还是重复同一个小动作几章就见底？
 
+收敛原则（非常重要）：
+- 只列出**真正影响阅读或逻辑成立**的硬伤，最多 4 条，宁缺毋滥；
+- 不要把常规类型元素、个人口味偏好或“还能写得更神”当成硬伤凑数；
+- 如果核心逻辑自洽、卖点与第 3 章兑现一致、长线站得住，允许 \`issues\` 为空（或仅 1 条 low 级提醒）并给出 8–10 分。
+
 评分标准（1–10）：
-- 8–10（pass）：逻辑严密、有真爽感、长线立得住；
-- 6–7（warn）：底子好，但有 1–2 处小瑕疵建议顺手修；
-- 1–5（fix）：存在明显穿帮、自打脸或爽点脱节，必须修补。
+- 8–10（pass）：逻辑自洽、有真爽感、长线立得住，可直接开书；
+- 6–7（warn）：底子好，有 1–2 处小瑕疵（作者顺手改几句即可开书）；
+- 1–5（fix）：存在明显穿帮、自打脸或爽点脱节，建议修补。
 每条 issue 必须引用卡片里的具体原句/细节作为 evidence，并给出可以直接照改的 fixHint。`;
 
 function shuffleLabels(count: number): string[] {
@@ -659,6 +664,22 @@ export async function auditSparkCard(
   return audit;
 }
 
+const RepairSparkSchema = z.object({
+  sparks: z
+    .array(
+      SparkItemSchema.extend({
+        threeGates: z
+          .object({
+            early: z.string().min(1),
+            mid: z.string().min(1),
+            late: z.string().min(1),
+          })
+          .optional(),
+      }),
+    )
+    .min(1),
+});
+
 export async function repairSparkCard(
   store: LibraryStore,
   provider: ModelProvider,
@@ -674,6 +695,7 @@ export async function repairSparkCard(
 
   const userPrompt = [
     `请对下面这张网文火花卡做**精准手术修补**：保住它最抓人的灵气和气氛，只修复审稿指出的硬伤和导演意见。`,
+    `务必全卡核对一次：时间戳严格递增、程序/身份/权限一致、算账数字严丝合缝，且不要留下与修改矛盾的旧表述（尤其要同步更新 threeGates 三段门）。`,
     `\n【原卡片】`,
     `- 书名：${cleanTitle(card.title)}`,
     card.axes
@@ -684,10 +706,13 @@ export async function repairSparkCard(
     `- 第 3 章爽点：${card.ch3Payoff}`,
     `- 核心代价：${card.costAndLimit}`,
     `- 长线升级发动机：${card.longArcEngine ?? "（待补全）"}`,
+    card.threeGates
+      ? `- 三段门检验：\n  - 初期：${card.threeGates.early}\n  - 中期：${card.threeGates.mid}\n  - 后期：${card.threeGates.late}`
+      : "",
     `- 50 章风险：${card.ch50DeathTrap}`,
     issueLines ? `\n【审稿挑出的具体问题（必须逐条修干净）】\n${issueLines}` : "",
     userNote?.trim() ? `\n【导演额外要求】${userNote.trim()}` : "",
-    `\n返回严格 JSON：{"sparks": [1条修补后的完整卡片]}，字段：title(不带《》), hook, opening200, ch3Payoff, costAndLimit, longArcEngine, ch50DeathTrap, tags。`,
+    `\n返回严格 JSON：{"sparks": [1条修补后的完整卡片]}，字段：title(不带《》), hook, opening200, ch3Payoff, costAndLimit, longArcEngine, threeGates(含 early/mid/late，必须与修改后设定一致), ch50DeathTrap, tags。`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -696,8 +721,8 @@ export async function repairSparkCard(
     provider,
     EXPAND_SYSTEM,
     userPrompt,
-    SparkBatchSchema,
-    { temperature: 0.65, maxTokens: 12288, timeoutMs: 120_000 },
+    RepairSparkSchema,
+    { temperature: 0.55, maxTokens: 12288, timeoutMs: 120_000 },
   );
 
   const raw = res.data.sparks[0];
@@ -705,13 +730,23 @@ export async function repairSparkCard(
 
   const patched: SparkCard = {
     ...card,
-    ...raw,
     title: cleanTitle(raw.title),
+    hook: raw.hook,
+    opening200: raw.opening200,
+    ch3Payoff: raw.ch3Payoff,
+    costAndLimit: raw.costAndLimit,
+    longArcEngine: raw.longArcEngine ?? card.longArcEngine ?? "",
+    ch50DeathTrap: raw.ch50DeathTrap,
     tags: raw.tags ?? card.tags,
     providerId: provider.id,
     providerName: res.providerName,
     modelName: res.model,
   };
+  if (raw.threeGates) {
+    patched.threeGates = raw.threeGates;
+  } else if (card.threeGates) {
+    patched.threeGates = card.threeGates;
+  }
   delete patched.audit;
 
   const history = store.readJsonFile<SparkCard[]>(store.sparksPath, []);

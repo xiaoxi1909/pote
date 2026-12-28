@@ -533,7 +533,7 @@ export async function callStructured<T>(
   system: string,
   user: string,
   schema: ZodType<T>,
-  options: { temperature?: number; maxTokens?: number; timeoutMs?: number } = {},
+  options: { temperature?: number; maxTokens?: number; timeoutMs?: number; label?: string } = {},
 ): Promise<{ data: T; latencyMs: number; model: string; providerName: string }> {
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
     {

@@ -1,0 +1,930 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { BookDetail, BookSummary, ChapterDirection, ChapterRow } from "./types";
+
+interface DirectorViewProps {
+  books: BookSummary[];
+  selectedSlug: string | null;
+  detail: BookDetail | null;
+  activeChapterId: string | null;
+  chapterTitle: string;
+  chapterContent: string;
+  dirty: boolean;
+  saving: boolean;
+  newBookTitle: string;
+  newBookGenre: string;
+  onNewBookTitleChange: (v: string) => void;
+  onNewBookGenreChange: (v: string) => void;
+  onCreateBook: () => void;
+  onOpenBook: (slug: string) => void;
+  onSelectChapter: (ch: ChapterRow) => void;
+  onChapterTitleChange: (v: string) => void;
+  onChapterContentChange: (v: string) => void;
+  onCreateChapter: () => void;
+  onSaveChapter: () => void;
+  onExportMarkdown: () => void;
+  onDetailUpdated: (nextDetail: BookDetail, nextBooks?: BookSummary[]) => void;
+  onNotify: (text: string, kind?: "ok" | "error") => void;
+  onTraceRefresh: () => void;
+  onBusyChange?: (busy: boolean) => void;
+}
+
+function safeBeats(json?: string): string[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function DirectorView(props: DirectorViewProps) {
+  const {
+    books,
+    selectedSlug,
+    detail,
+    activeChapterId,
+    chapterTitle,
+    chapterContent,
+    dirty,
+    saving,
+    newBookTitle,
+    newBookGenre,
+    onNewBookTitleChange,
+    onNewBookGenreChange,
+    onCreateBook,
+    onOpenBook,
+    onSelectChapter,
+    onChapterTitleChange,
+    onChapterContentChange,
+    onCreateChapter,
+    onSaveChapter,
+    onExportMarkdown,
+    onDetailUpdated,
+    onNotify,
+    onTraceRefresh,
+    onBusyChange,
+  } = props;
+
+  const activeChapter = useMemo(
+    () => detail?.chapters.find((c) => c.id === activeChapterId) ?? null,
+    [detail, activeChapterId],
+  );
+
+  const activePlan = useMemo(
+    () =>
+      activeChapter
+        ? detail?.plans.find((p) => p.chapter_no === activeChapter.chapter_no) ?? null
+        : null,
+    [detail, activeChapter],
+  );
+
+  const activeSummary = useMemo(
+    () =>
+      activeChapter
+        ? detail?.summaries?.find((s) => s.ref_id === activeChapter.id) ?? null
+        : null,
+    [detail, activeChapter],
+  );
+
+  const pendingCandidates = useMemo(
+    () => (detail?.candidates ?? []).filter((c) => c.status === "pending"),
+    [detail],
+  );
+
+  // Step 1: 3-way directions
+  const [authorHint, setAuthorHint] = useState("");
+  const [directions, setDirections] = useState<ChapterDirection[]>([]);
+  const [loadingDirs, setLoadingDirs] = useState(false);
+
+  // Step 2: editable outline / beats
+  const [planOpen, setPlanOpen] = useState(true);
+  const [planGoal, setPlanGoal] = useState("");
+  const [planConflict, setPlanConflict] = useState("");
+  const [planTurn, setPlanTurn] = useState("");
+  const [planHook, setPlanHook] = useState("");
+  const [planBeatsText, setPlanBeatsText] = useState("");
+  const [skipPolish, setSkipPolish] = useState(false);
+  const [savingPlan, setSavingPlan] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [draftNote, setDraftNote] = useState("");
+
+  // Step 3: selection-only rewrite
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const [selRange, setSelRange] = useState<{ start: number; end: number; text: string } | null>(null);
+  const [rewriteNote, setRewriteNote] = useState("");
+  const [rewriting, setRewriting] = useState(false);
+  const [rewritePreview, setRewritePreview] = useState<{
+    start: number;
+    end: number;
+    original: string;
+    replacement: string;
+    note: string;
+  } | null>(null);
+
+  // Step 4: bookkeeping
+  const [bookkeeping, setBookkeeping] = useState(false);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const anyBusy = loadingDirs || drafting || rewriting || bookkeeping;
+    onBusyChange?.(anyBusy);
+  }, [loadingDirs, drafting, rewriting, bookkeeping, onBusyChange]);
+
+  // Sync outline fields when switching chapter
+  useEffect(() => {
+    setDirections([]);
+    setRewritePreview(null);
+    setSelRange(null);
+    setPlanGoal(activePlan?.goal ?? "");
+    setPlanConflict(activePlan?.conflict ?? "");
+    setPlanTurn(activePlan?.turn ?? "");
+    setPlanHook(activePlan?.hook ?? "");
+    setPlanBeatsText(safeBeats(activePlan?.beats_json).join("\n"));
+  }, [activeChapterId, activePlan?.id]);
+
+  const parsedBeats = useMemo(
+    () =>
+      planBeatsText
+        .split("\n")
+        .map((s) => s.replace(/^\s*\d+[.、)]\s*/, "").trim())
+        .filter(Boolean),
+    [planBeatsText],
+  );
+
+  const handleGenerateDirections = async () => {
+    if (!selectedSlug || !activeChapter) return;
+    setLoadingDirs(true);
+    try {
+      const res = await fetch("/api/director/directions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: selectedSlug,
+          chapterNo: activeChapter.chapter_no,
+          authorHint,
+        }),
+      });
+      const data = (await res.json()) as { directions?: ChapterDirection[]; error?: string };
+      if (!res.ok) throw new Error(data.error ?? "生成章纲方向失败");
+      setDirections(data.directions ?? []);
+      setPlanOpen(true);
+      onNotify("已给出 3 条不同走势，点选一条即可填入细纲");
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setLoadingDirs(false);
+      onTraceRefresh();
+    }
+  };
+
+  const applyDirection = (dir: ChapterDirection) => {
+    onChapterTitleChange(dir.title);
+    setPlanGoal(dir.goal);
+    setPlanConflict(dir.conflict);
+    setPlanTurn(dir.turn);
+    setPlanHook(dir.hook);
+    setPlanBeatsText(dir.beats.join("\n"));
+    setPlanOpen(true);
+    onNotify(`已采纳方向「${dir.title}」，可直接微调细纲或点「两遍生成正文」`);
+  };
+
+  const handleSavePlan = async () => {
+    if (!selectedSlug || !activeChapter) return;
+    setSavingPlan(true);
+    try {
+      const res = await fetch(`/api/books/${encodeURIComponent(selectedSlug)}/plans`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chapterNo: activeChapter.chapter_no,
+          title: chapterTitle,
+          goal: planGoal,
+          conflict: planConflict,
+          turn: planTurn,
+          hook: planHook,
+          beats: parsedBeats,
+          status: "active",
+        }),
+      });
+      const data = (await res.json()) as { detail?: BookDetail; error?: string };
+      if (!res.ok || !data.detail) throw new Error(data.error ?? "保存细纲失败");
+      onDetailUpdated(data.detail);
+      onNotify("本章细纲已保存");
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setSavingPlan(false);
+    }
+  };
+
+  const handleDraftTwoPass = async () => {
+    if (!selectedSlug || !activeChapter) return;
+    setDrafting(true);
+    try {
+      const res = await fetch("/api/director/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: selectedSlug,
+          chapterId: activeChapter.id,
+          planOverride: {
+            title: chapterTitle,
+            goal: planGoal,
+            conflict: planConflict,
+            turn: planTurn,
+            hook: planHook,
+            beats: parsedBeats,
+          },
+          authorNote: draftNote,
+          skipPolish,
+        }),
+      });
+      const data = (await res.json()) as {
+        detail?: BookDetail;
+        books?: BookSummary[];
+        wordCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.detail) throw new Error(data.error ?? "生成正文失败");
+      onDetailUpdated(data.detail, data.books);
+      const updated = data.detail.chapters.find((c) => c.id === activeChapter.id);
+      if (updated) onSelectChapter(updated);
+      onNotify(
+        skipPolish
+          ? `骨架初稿已落盘（${data.wordCount ?? 0} 字），历史版本已保留`
+          : `两遍正文已生成（${data.wordCount ?? 0} 字），已自动保存新版本`,
+      );
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setDrafting(false);
+      onTraceRefresh();
+    }
+  };
+
+  const captureSelection = () => {
+    const el = editorRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    if (end - start >= 4) {
+      setSelRange({
+        start,
+        end,
+        text: chapterContent.slice(start, end),
+      });
+    }
+  };
+
+  const handleRewriteSelection = async () => {
+    if (!selectedSlug || !activeChapter || !selRange) return;
+    if (!rewriteNote.trim()) {
+      onNotify("先写一句吐槽或想怎么改（比如：太像说明书了，改成动作和短句）", "error");
+      return;
+    }
+    setRewriting(true);
+    try {
+      const beforeContext = chapterContent.slice(Math.max(0, selRange.start - 400), selRange.start);
+      const afterContext = chapterContent.slice(selRange.end, selRange.end + 400);
+      const res = await fetch("/api/director/rewrite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: selectedSlug,
+          chapterNo: activeChapter.chapter_no,
+          beforeContext,
+          selectedText: selRange.text,
+          afterContext,
+          note: rewriteNote,
+        }),
+      });
+      const data = (await res.json()) as {
+        replacement?: string;
+        note?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.replacement) throw new Error(data.error ?? "局部重写失败");
+      setRewritePreview({
+        start: selRange.start,
+        end: selRange.end,
+        original: selRange.text,
+        replacement: data.replacement,
+        note: data.note ?? "",
+      });
+      onNotify("局部重写已生成，对照满意后点「只替换这一段」");
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setRewriting(false);
+      onTraceRefresh();
+    }
+  };
+
+  const applyRewritePreview = () => {
+    if (!rewritePreview) return;
+    const { start, end, original, replacement } = rewritePreview;
+    let next = chapterContent;
+    if (chapterContent.slice(start, end) === original) {
+      next = chapterContent.slice(0, start) + replacement + chapterContent.slice(end);
+    } else if (chapterContent.includes(original)) {
+      next = chapterContent.replace(original, replacement);
+    } else {
+      onNotify("原文已被改动，无法精确替换，请重新选中片段", "error");
+      return;
+    }
+    onChapterContentChange(next);
+    setRewritePreview(null);
+    setSelRange(null);
+    setRewriteNote("");
+    onNotify("已只替换选中片段，记得点「保存正文」（Ctrl+S）落盘");
+  };
+
+  const handleBookkeep = async () => {
+    if (!selectedSlug || !activeChapter) return;
+    if (!chapterContent.trim()) {
+      onNotify("本章正文还是空的，先写完再记账", "error");
+      return;
+    }
+    setBookkeeping(true);
+    try {
+      // Save latest unsaved edits first so bookkeeping matches the latest rev
+      if (dirty) onSaveChapter();
+      const res = await fetch("/api/director/bookkeep", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: selectedSlug,
+          chapterId: activeChapter.id,
+        }),
+      });
+      const data = (await res.json()) as {
+        detail?: BookDetail;
+        books?: BookSummary[];
+        candidates?: Array<{ id: string }>;
+        error?: string;
+      };
+      if (!res.ok || !data.detail) throw new Error(data.error ?? "章末记账失败");
+      onDetailUpdated(data.detail, data.books);
+      onNotify(`记账完成：已更新 3 句摘要 + ${data.candidates?.length ?? 0} 条待拍板新事实`);
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setBookkeeping(false);
+      onTraceRefresh();
+    }
+  };
+
+  const handleResolveCandidate = async (candidateId: string, decision: "accepted" | "rejected") => {
+    if (!selectedSlug) return;
+    setResolvingId(candidateId);
+    try {
+      const res = await fetch(
+        `/api/books/${encodeURIComponent(selectedSlug)}/candidates/${encodeURIComponent(candidateId)}/resolve`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ decision }),
+        },
+      );
+      const data = (await res.json()) as {
+        detail?: BookDetail;
+        books?: BookSummary[];
+        error?: string;
+      };
+      if (!res.ok || !data.detail) throw new Error(data.error ?? "操作失败");
+      onDetailUpdated(data.detail, data.books);
+      onNotify(decision === "accepted" ? "已入账，下一章会自动带上这条记忆" : "已忽略");
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const wordCount = chapterContent.replace(/\s+/g, "").length;
+
+  return (
+    <div className="split-layout">
+      {/* Left Sidebar: Books + Chapters + Ledger */}
+      <aside className="sidebar-card">
+        <h3 style={{ marginBottom: 10 }}>新建空白书</h3>
+        <div className="stack" style={{ gap: 8, marginBottom: 16 }}>
+          <input
+            className="input"
+            placeholder="书名"
+            value={newBookTitle}
+            onChange={(e) => onNewBookTitleChange(e.target.value)}
+          />
+          <input
+            className="input"
+            placeholder="题材（如：都市现实 / 悬疑民俗）"
+            value={newBookGenre}
+            onChange={(e) => onNewBookGenreChange(e.target.value)}
+          />
+          <button className="btn btn-primary btn-sm" onClick={onCreateBook}>
+            + 直接开新书
+          </button>
+        </div>
+
+        <h3 style={{ marginBottom: 8 }}>作品列表（{books.length}）</h3>
+        <div className="stack" style={{ gap: 6, marginBottom: 16 }}>
+          {books.length === 0 && (
+            <p className="muted-note">还没有作品，可去「灵感发散台」挑一张点「一键开书」，或上方直接开新书。</p>
+          )}
+          {books.map((b) => (
+            <button
+              key={b.id}
+              className={`list-item ${selectedSlug === b.slug ? "active" : ""}`}
+              onClick={() => onOpenBook(b.slug)}
+            >
+              <div className="list-item-title">《{b.title}》</div>
+              <div className="list-item-meta">
+                {b.chapterCount} 章 · {b.totalWords} 字
+                {b.pendingCandidates > 0 ? ` · 待拍板 ${b.pendingCandidates}` : ""}
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {detail && (
+          <>
+            <div className="row-between" style={{ marginBottom: 6 }}>
+              <h3 style={{ margin: 0 }}>章节目录</h3>
+              <button className="btn btn-sm" onClick={onCreateChapter}>
+                + 新章
+              </button>
+            </div>
+            <div className="stack" style={{ gap: 4, marginBottom: 16 }}>
+              {detail.chapters.map((ch) => (
+                <button
+                  key={ch.id}
+                  className={`list-item ${activeChapterId === ch.id ? "active" : ""}`}
+                  onClick={() => onSelectChapter(ch)}
+                >
+                  <div className="list-item-title">
+                    第{ch.chapter_no}章 {ch.title}
+                  </div>
+                  <div className="list-item-meta">
+                    {ch.word_count} 字 · rev {ch.rev}
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            {pendingCandidates.length > 0 && (
+              <div
+                style={{
+                  border: "1px solid var(--accent-soft, #d4a373)",
+                  background: "var(--surface-muted)",
+                  borderRadius: 10,
+                  padding: 10,
+                  marginBottom: 14,
+                }}
+              >
+                <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>
+                  待拍板记账（{pendingCandidates.length}）
+                </div>
+                <div className="stack" style={{ gap: 8 }}>
+                  {pendingCandidates.map((cand) => {
+                    let payload: Record<string, unknown> = {};
+                    try {
+                      payload = JSON.parse(cand.payload_json) as Record<string, unknown>;
+                    } catch {
+                      payload = {};
+                    }
+                    return (
+                      <div
+                        key={cand.id}
+                        style={{
+                          background: "var(--surface)",
+                          border: "1px solid var(--border)",
+                          borderRadius: 8,
+                          padding: 8,
+                          fontSize: 12,
+                        }}
+                      >
+                        <div style={{ fontWeight: 600, marginBottom: 3 }}>
+                          [{cand.type === "event" ? "事实" : cand.type === "promise" ? "伏笔" : cand.type === "character" ? "人物" : "规则"}]{" "}
+                          {String(payload.title ?? payload.name ?? "新条目")}
+                        </div>
+                        <div style={{ color: "var(--ink-soft)", lineHeight: 1.5, marginBottom: 6 }}>
+                          {String(payload.detail ?? payload.action ?? "")}
+                        </div>
+                        <div className="control-row" style={{ gap: 6 }}>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            disabled={resolvingId === cand.id}
+                            onClick={() => void handleResolveCandidate(cand.id, "accepted")}
+                          >
+                            入账
+                          </button>
+                          <button
+                            className="btn btn-sm"
+                            disabled={resolvingId === cand.id}
+                            onClick={() => void handleResolveCandidate(cand.id, "rejected")}
+                          >
+                            忽略
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <details style={{ fontSize: 12.5, marginBottom: 10 }}>
+              <summary style={{ cursor: "pointer", fontWeight: 600, padding: "4px 0" }}>
+                已确认事实（{detail.events.length}）
+              </summary>
+              <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+                {detail.events.length === 0 && <span className="muted-note">暂无已确认事实</span>}
+                {detail.events.slice(-8).map((ev) => (
+                  <div key={ev.id} style={{ borderLeft: "2px solid var(--border)", paddingLeft: 8, lineHeight: 1.45 }}>
+                    <strong>#{ev.seq}</strong> {ev.action}
+                  </div>
+                ))}
+              </div>
+            </details>
+
+            <details style={{ fontSize: 12.5, marginBottom: 10 }}>
+              <summary style={{ cursor: "pointer", fontWeight: 600, padding: "4px 0" }}>
+                活跃伏笔与死线（{detail.promises.length}）
+              </summary>
+              <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+                {detail.promises.length === 0 && <span className="muted-note">暂无活跃伏笔</span>}
+                {detail.promises.map((p) => (
+                  <div key={p.id} style={{ borderLeft: "2px solid var(--border)", paddingLeft: 8, lineHeight: 1.45 }}>
+                    <strong>{p.title}</strong>
+                    {p.detail ? <div className="muted-note">{p.detail}</div> : null}
+                  </div>
+                ))}
+              </div>
+            </details>
+
+            <button className="btn btn-sm" style={{ width: "100%" }} onClick={onExportMarkdown}>
+              导出全书 Markdown
+            </button>
+          </>
+        )}
+      </aside>
+
+      {/* Main Director Stage */}
+      <section className="editor-card">
+        {!detail || !activeChapter ? (
+          <div style={{ padding: 40, textAlign: "center", color: "var(--ink-soft)" }}>
+            <h2>先选一本书和章节</h2>
+            <p>打开左侧作品后，即可使用 M2「本章导演台」：方向 3 选 1 → 细纲拍板 → 两遍正文 → 划线局部重写 → 章末静默记账。</p>
+          </div>
+        ) : (
+          <div className="stack" style={{ gap: 16 }}>
+            {/* Top Bar */}
+            <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+              <div className="control-row" style={{ gap: 8, flex: 1, minWidth: 220 }}>
+                <span className="badge">第 {activeChapter.chapter_no} 章</span>
+                <input
+                  className="input"
+                  style={{ flex: 1, fontWeight: 600, fontSize: 15 }}
+                  value={chapterTitle}
+                  onChange={(e) => onChapterTitleChange(e.target.value)}
+                />
+              </div>
+              <div className="control-row" style={{ gap: 8 }}>
+                <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
+                  {wordCount} 字 · rev {activeChapter.rev} {dirty ? "· 未保存" : "· 已落盘"}
+                </span>
+                <button className="btn btn-primary btn-sm" disabled={saving} onClick={onSaveChapter}>
+                  {saving ? "保存中…" : "保存正文"}
+                </button>
+              </div>
+            </div>
+
+            {/* Step 1 + 2: Chapter Director Outline Panel */}
+            <div
+              style={{
+                border: "1px solid var(--border)",
+                borderRadius: 12,
+                padding: 14,
+                background: "var(--surface-muted)",
+              }}
+            >
+              <div className="row-between" style={{ marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
+                <strong>导演台 · 章纲方向 3 选 1 → 细纲拍板</strong>
+                <div className="control-row" style={{ gap: 6 }}>
+                  <button className="btn btn-sm" onClick={() => setPlanOpen((v) => !v)}>
+                    {planOpen ? "收起细纲" : "展开细纲"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="control-row" style={{ gap: 8, marginBottom: directions.length > 0 || planOpen ? 12 : 0 }}>
+                <input
+                  className="input"
+                  style={{ flex: 1 }}
+                  placeholder="可选：告诉导演这章你想看到什么（如：让男方先慌、把按分钟计费第一次真算出来）"
+                  value={authorHint}
+                  onChange={(e) => setAuthorHint(e.target.value)}
+                />
+                <button
+                  className="btn btn-sm"
+                  disabled={loadingDirs}
+                  onClick={() => void handleGenerateDirections()}
+                >
+                  {loadingDirs ? "构思 3 条走势中…" : "① 给 3 个方向"}
+                </button>
+              </div>
+
+              {/* 3 Directions Cards */}
+              {directions.length > 0 && (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                    gap: 10,
+                    marginBottom: 14,
+                  }}
+                >
+                  {directions.map((dir, i) => (
+                    <div
+                      key={i}
+                      style={{
+                        background: "var(--surface)",
+                        border: "1px solid var(--border)",
+                        borderRadius: 10,
+                        padding: 10,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 6,
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <div style={{ fontWeight: 700 }}>
+                        方向 {i + 1}：《{dir.title}》
+                      </div>
+                      <div style={{ color: "var(--ink-soft)" }}>{dir.angle}</div>
+                      <div style={{ lineHeight: 1.45 }}>
+                        <strong>转折：</strong>
+                        {dir.turn}
+                      </div>
+                      <div style={{ lineHeight: 1.45 }}>
+                        <strong>钩子：</strong>
+                        {dir.hook}
+                      </div>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        style={{ marginTop: "auto" }}
+                        onClick={() => applyDirection(dir)}
+                      >
+                        选这条 → 填入细纲
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Editable Beats */}
+              {planOpen && (
+                <div className="stack" style={{ gap: 8 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <input
+                      className="input"
+                      placeholder="本章目标"
+                      value={planGoal}
+                      onChange={(e) => setPlanGoal(e.target.value)}
+                    />
+                    <input
+                      className="input"
+                      placeholder="核心冲突"
+                      value={planConflict}
+                      onChange={(e) => setPlanConflict(e.target.value)}
+                    />
+                    <input
+                      className="input"
+                      placeholder="关键转折"
+                      value={planTurn}
+                      onChange={(e) => setPlanTurn(e.target.value)}
+                    />
+                    <input
+                      className="input"
+                      placeholder="章末钩子"
+                      value={planHook}
+                      onChange={(e) => setPlanHook(e.target.value)}
+                    />
+                  </div>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 92, fontSize: 13, lineHeight: 1.55 }}
+                    placeholder={"分场细纲（每行 1 场，3–5 场大白话）：\n1. 九点四十老陈把面包车停到民政局后巷...\n2. ...\n3. ..."}
+                    value={planBeatsText}
+                    onChange={(e) => setPlanBeatsText(e.target.value)}
+                  />
+                  <div className="control-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <input
+                      className="input"
+                      style={{ flex: 1, minWidth: 200 }}
+                      placeholder="可选：给主笔的一句语气/细节叮嘱"
+                      value={draftNote}
+                      onChange={(e) => setDraftNote(e.target.value)}
+                    />
+                    <label style={{ fontSize: 12.5, display: "flex", alignItems: "center", gap: 4 }}>
+                      <input
+                        type="checkbox"
+                        checked={skipPolish}
+                        onChange={(e) => setSkipPolish(e.target.checked)}
+                      />
+                      只出骨架（快）
+                    </label>
+                    <button
+                      className="btn btn-sm"
+                      disabled={savingPlan}
+                      onClick={() => void handleSavePlan()}
+                    >
+                      {savingPlan ? "保存中…" : "保存细纲"}
+                    </button>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      disabled={drafting}
+                      onClick={() => void handleDraftTwoPass()}
+                    >
+                      {drafting
+                        ? skipPolish
+                          ? "生成骨架初稿中…"
+                          : "两遍生成中（骨架→润色）…"
+                        : "② 两遍生成整章正文"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Step 3: Prose Editor + Selection Rewrite */}
+            <div className="stack" style={{ gap: 8 }}>
+              <textarea
+                ref={editorRef}
+                className="textarea"
+                style={{
+                  minHeight: 460,
+                  fontSize: 15,
+                  lineHeight: 1.85,
+                  fontFamily: '"Noto Serif SC", "PingFang SC", Georgia, serif',
+                  padding: 16,
+                }}
+                placeholder="点上方「② 两遍生成整章正文」，或者直接在这里动笔。选中任意一段文字即可「划线吐槽局部重写」…"
+                value={chapterContent}
+                onChange={(e) => onChapterContentChange(e.target.value)}
+                onMouseUp={captureSelection}
+                onKeyUp={captureSelection}
+              />
+
+              {/* Selection Rewrite Bar */}
+              {selRange && !rewritePreview && (
+                <div
+                  style={{
+                    border: "1px solid var(--border)",
+                    borderRadius: 10,
+                    padding: 10,
+                    background: "var(--surface-muted)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontSize: 12.5 }}>
+                    <strong>已选中 {selRange.text.length} 字：</strong>
+                    <span style={{ color: "var(--ink-soft)" }}>
+                      「{selRange.text.slice(0, 80)}
+                      {selRange.text.length > 80 ? "…" : ""}」
+                    </span>
+                  </div>
+                  <div className="control-row" style={{ gap: 8 }}>
+                    <input
+                      className="input"
+                      style={{ flex: 1 }}
+                      placeholder="吐槽/修改指令（如：太像旁白念说明书了，改成对话和手部动作）"
+                      value={rewriteNote}
+                      onChange={(e) => setRewriteNote(e.target.value)}
+                    />
+                    <button
+                      className="btn btn-primary btn-sm"
+                      disabled={rewriting}
+                      onClick={() => void handleRewriteSelection()}
+                    >
+                      {rewriting ? "重写中…" : "③ 只重写选中段"}
+                    </button>
+                    <button className="btn btn-sm" onClick={() => setSelRange(null)}>
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Rewrite Diff Preview */}
+              {rewritePreview && (
+                <div
+                  style={{
+                    border: "1px solid var(--accent-soft, #d4a373)",
+                    borderRadius: 10,
+                    padding: 12,
+                    background: "var(--surface)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <div className="row-between">
+                    <strong style={{ fontSize: 13 }}>局部重写对照</strong>
+                    {rewritePreview.note && (
+                      <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>
+                        {rewritePreview.note}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 13 }}>
+                    <div
+                      style={{
+                        background: "var(--surface-muted)",
+                        borderRadius: 8,
+                        padding: 10,
+                        whiteSpace: "pre-wrap",
+                        lineHeight: 1.65,
+                      }}
+                    >
+                      <div style={{ fontSize: 11.5, color: "var(--ink-soft)", marginBottom: 4 }}>原文</div>
+                      {rewritePreview.original}
+                    </div>
+                    <div
+                      style={{
+                        background: "#f4faf5",
+                        border: "1px solid #b7dfc0",
+                        borderRadius: 8,
+                        padding: 10,
+                        whiteSpace: "pre-wrap",
+                        lineHeight: 1.65,
+                      }}
+                    >
+                      <div style={{ fontSize: 11.5, color: "#2d6a4f", marginBottom: 4 }}>重写后</div>
+                      {rewritePreview.replacement}
+                    </div>
+                  </div>
+                  <div className="control-row" style={{ gap: 8 }}>
+                    <button className="btn btn-primary btn-sm" onClick={applyRewritePreview}>
+                      只替换这一段
+                    </button>
+                    <button className="btn btn-sm" onClick={() => setRewritePreview(null)}>
+                      放弃重写
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Step 4: End-of-Chapter Silent Bookkeeping */}
+            <div
+              style={{
+                border: "1px solid var(--border)",
+                borderRadius: 12,
+                padding: 12,
+                background: "var(--surface-muted)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                <div style={{ fontSize: 13 }}>
+                  <strong>④ 章末静默记账</strong>{" "}
+                  <span style={{ color: "var(--ink-soft)" }}>
+                    （自动更新 3 句摘要 + 提取 ≤3 条待拍板新事实，带进下一章）
+                  </span>
+                </div>
+                <button
+                  className="btn btn-sm"
+                  disabled={bookkeeping}
+                  onClick={() => void handleBookkeep()}
+                >
+                  {bookkeeping ? "记账提取中…" : "更新本章摘要与待拍板"}
+                </button>
+              </div>
+              {activeSummary && (
+                <div
+                  style={{
+                    background: "var(--surface)",
+                    border: "1px solid var(--border)",
+                    borderRadius: 8,
+                    padding: 10,
+                    fontSize: 13,
+                    lineHeight: 1.6,
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  {activeSummary.summary_3lines}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -210,6 +210,49 @@ export interface BookDetail {
     target_hint: string;
     clue_quote_status: string;
   }>;
+  candidates: Array<{
+    id: string;
+    chapter_id: string | null;
+    type: string;
+    payload_json: string;
+    quote_anchor: string;
+    status: string;
+    reject_reason: string;
+    source: string;
+    created_at: string;
+  }>;
+  events: Array<{
+    id: string;
+    seq: number;
+    story_time: string;
+    kind: string;
+    action: string;
+    outcome: string;
+    irreversible: number;
+    quote_anchor: string;
+    confirmed_at: string;
+  }>;
+  summaries: Array<{
+    id: string;
+    scope: string;
+    ref_id: string;
+    chapter_from: number;
+    chapter_to: number;
+    summary_3lines: string;
+    key_entities_json: string;
+    updated_at: string;
+  }>;
+}
+
+export interface ChapterDirection {
+  title: string;
+  angle: string;
+  goal: string;
+  conflict: string;
+  turn: string;
+  hook: string;
+  beats: string[];
+  promiseHint: string;
 }
 
 export interface AiTraceEntry {

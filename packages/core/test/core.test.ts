@@ -13,6 +13,8 @@ import {
   cleanTitle,
   clearAiTraces,
   distillFragment,
+  draftChapterTwoPass,
+  extractChapterBookkeeping,
   extractJsonBlock,
   findNounLeaks,
   generateSparks,
@@ -21,6 +23,8 @@ import {
   growSparkSeed,
   listAiTraces,
   listTables,
+  rewriteSelection,
+  suggestChapterDirections,
   loadModelsConfig,
   maskKey,
   openDatabase,
@@ -569,6 +573,156 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       clearAiTraces();
       expect(listAiTraces().length).toBe(0);
     } finally {
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    }
+  });
+
+  it("runs full M2 chapter director loop (directions -> 2-pass draft -> rewrite -> bookkeep -> resolve event)", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "novelos-m2-"));
+    const store = new LibraryStore(tmpDir);
+    const book = store.createBook({ title: "沉默经纪人", genre: "都市现实" });
+    const ch1 = store.createChapter(book.slug, { chapterNo: 1, title: "第一章", content: "" });
+    store.upsertContract(book.slug, {
+      hook: "把离婚夫妻的沉默按分钟卖钱",
+      readerPromise: "看底层中间人靠时间差反杀",
+      immediatePayoff: "第一次按分钟收费成功",
+      protagonistDesire: "站稳脚跟",
+      protagonistFlaw: "只有二手车证",
+      antagonist: "宏信主任",
+      coreRules: ["不碰孩子抚养权"],
+      arcChange: "从递话中间人升级为清算排期主持人",
+      taboos: [],
+    });
+
+    const mockServer = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk.toString();
+      });
+      req.on("end", () => {
+        const parsed = JSON.parse(body) as { messages: Array<{ role: string; content: string }> };
+        const sys = parsed.messages[0]?.content ?? "";
+        let content = "";
+
+        if (sys.includes("3 条真正不同的推进方向")) {
+          content = JSON.stringify({
+            directions: [
+              {
+                title: "后巷掐表",
+                angle: "先立按分钟收费规矩",
+                goal: "拿到第一笔沉默费",
+                conflict: "男方不肯先开口",
+                turn: "老陈反手亮出价目表",
+                hook: "女方律师来电响了三声",
+                beats: ["九点四十停车", "女方进门男方抽烟", "推过报价单成交"],
+                promiseHint: "埋下时间差台账",
+              },
+              {
+                title: "借章反咬",
+                angle: "主任第一次卡脖子",
+                goal: "稳住交付顺序",
+                conflict: "主任要求亲戚插队",
+                turn: "老陈反将一军",
+                hook: "发现客户是前妻旧识",
+                beats: ["交材料", "主任卡章", "反制排期"],
+                promiseHint: "前妻暗线露出",
+              },
+              {
+                title: "漏接三声",
+                angle: "用信息差反制同行",
+                goal: "护住单子",
+                conflict: "同行压价截胡",
+                turn: "故意放半条消息",
+                hook: "账本多出一笔神秘款",
+                beats: ["同行现身", "设局放风", "收回主动权"],
+                promiseHint: "行业台账伏笔",
+              },
+            ],
+          });
+        } else if (sys.includes("完整一章正文")) {
+          content = "周四上午九点四十，老陈把灰色面包车停进民政局后巷第二个车位。副驾上摊着记满时间戳的便签和两部旧手机。他不急着打电话，先把表翻扣在座垫上。".repeat(20);
+        } else if (sys.includes("第二遍镜头级润色")) {
+          content = "周四九点四十，灰色面包车碾过民政局后巷的积水，正正停进第二个车位。老陈掐灭半截烟，把便签折成四格，谁先看表谁就输。".repeat(20);
+        } else if (sys.includes("局部重写编辑")) {
+          content = JSON.stringify({
+            replacement: "老陈没接话，把报价单推到男人指尖前，腕表秒针咔哒跳了两格。",
+            note: "删去解释，改成动作与秒针节奏",
+          });
+        } else if (sys.includes("连载场记官")) {
+          content = JSON.stringify({
+            summary3Lines: "老陈九点四十蹲守民政局后巷。男方不敢先松口，主动拉开车门。老陈立下按分钟计价的第一单。",
+            keyEntities: ["老陈", "宏信面包车"],
+            candidates: [
+              {
+                type: "event",
+                title: "第一单按分钟计时",
+                detail: "老陈在民政局后巷开出每十分钟八十元的沉默报价单",
+                storyTime: "周四 09:40",
+                actors: ["老陈", "驼色风衣男"],
+                irreversible: true,
+                quoteAnchor: "灰色面包车碾过民政局后巷的积水",
+              },
+            ],
+          });
+        } else {
+          content = "ok";
+        }
+
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            model: "mock-director",
+            choices: [{ finish_reason: "stop", message: { content } }],
+          }),
+        );
+      });
+    });
+
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+    const addr = mockServer.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    const provider = {
+      id: "m2-mock",
+      name: "Mock Director",
+      preset: "custom" as const,
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      model: "mock-director",
+      apiKey: "sk-m2-test",
+      enabled: true,
+    };
+
+    try {
+      const dirs = await suggestChapterDirections(store, provider, book.slug, 1, "从时间差切入");
+      expect(dirs.directions.length).toBe(3);
+
+      const drafted = await draftChapterTwoPass(store, provider, book.slug, ch1.id, {
+        planOverride: dirs.directions[0]!,
+      });
+      expect(drafted.polished).toContain("碾过民政局后巷的积水");
+      expect(drafted.chapter.rev).toBe(2);
+
+      const rw = await rewriteSelection(store, provider, book.slug, {
+        chapterNo: 1,
+        beforeContext: "老陈停好车。",
+        selectedText: "老陈觉得他很紧张，于是提出了报价。",
+        afterContext: "男人沉默了。",
+        note: "别念说明书，改成动作",
+      });
+      expect(rw.replacement).toContain("报价单");
+
+      const bk = await extractChapterBookkeeping(store, provider, book.slug, ch1.id);
+      expect(bk.summary.summary_3lines).toContain("按分钟计价");
+      expect(bk.candidates.length).toBe(1);
+
+      const resolved = store.resolveCandidate(book.slug, bk.candidates[0]!.id, "accepted");
+      expect(resolved.event?.seq).toBe(1);
+
+      const detail = store.getBookDetail(book.slug)!;
+      expect(detail.summaries.length).toBe(1);
+      expect(detail.events.length).toBe(1);
+      expect(detail.candidates[0]?.status).toBe("accepted");
+    } finally {
+      store.closeAll();
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }
   });

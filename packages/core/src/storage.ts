@@ -311,6 +311,11 @@ export class LibraryStore {
         "SELECT * FROM story_events WHERE book_id = ? ORDER BY seq ASC",
       )
       .all(book.id) as unknown as StoryEventRow[];
+    const summaries = db
+      .prepare(
+        "SELECT * FROM memory_summaries WHERE book_id = ? ORDER BY chapter_from ASC, chapter_to ASC",
+      )
+      .all(book.id) as unknown as MemorySummaryRow[];
 
     return {
       book,
@@ -321,6 +326,7 @@ export class LibraryStore {
       promises,
       candidates,
       events,
+      summaries,
     };
   }
 
@@ -839,6 +845,243 @@ export class LibraryStore {
       .get(id) as unknown as PromiseRow;
   }
 
+  upsertMemorySummary(
+    slug: string,
+    input: {
+      scope?: "chapter" | "arc" | "volume";
+      refId: string;
+      chapterFrom: number;
+      chapterTo?: number;
+      summary3Lines: string;
+      keyEntities?: string[];
+    },
+  ): MemorySummaryRow {
+    const db = this.openBookDb(slug);
+    const book = db.prepare("SELECT id FROM books LIMIT 1").get() as
+      | { id: string }
+      | undefined;
+    if (!book) throw new Error(`Book not found: ${slug}`);
+    const now = new Date().toISOString();
+    const scope = input.scope ?? "chapter";
+    const chapterTo = Math.max(input.chapterFrom, input.chapterTo ?? input.chapterFrom);
+    const entitiesJson = JSON.stringify(input.keyEntities ?? []);
+
+    const existing = db
+      .prepare(
+        "SELECT id FROM memory_summaries WHERE book_id = ? AND scope = ? AND ref_id = ?",
+      )
+      .get(book.id, scope, input.refId) as { id: string } | undefined;
+
+    if (existing) {
+      db.prepare(
+        `UPDATE memory_summaries
+         SET chapter_from = ?, chapter_to = ?, summary_3lines = ?, key_entities_json = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(input.chapterFrom, chapterTo, input.summary3Lines.trim(), entitiesJson, now, existing.id);
+      return db
+        .prepare("SELECT * FROM memory_summaries WHERE id = ?")
+        .get(existing.id) as unknown as MemorySummaryRow;
+    }
+
+    const id = randomUUID();
+    db.prepare(
+      `INSERT INTO memory_summaries (
+         id, book_id, scope, ref_id, chapter_from, chapter_to, summary_3lines, key_entities_json, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, book.id, scope, input.refId, input.chapterFrom, chapterTo, input.summary3Lines.trim(), entitiesJson, now);
+    return db
+      .prepare("SELECT * FROM memory_summaries WHERE id = ?")
+      .get(id) as unknown as MemorySummaryRow;
+  }
+
+  addCandidate(
+    slug: string,
+    input: {
+      chapterId?: string | null;
+      chapterRev?: number | null;
+      type: "spark" | "event" | "rule" | "character" | "promise" | "summary" | "draft_option";
+      payload: Record<string, unknown>;
+      quoteAnchor?: string;
+      source?: "ai_spark" | "ai_extract" | "ai_trial" | "dsh_tool" | "manual";
+    },
+  ): CandidateRow {
+    const db = this.openBookDb(slug);
+    const book = db.prepare("SELECT id FROM books LIMIT 1").get() as
+      | { id: string }
+      | undefined;
+    if (!book) throw new Error(`Book not found: ${slug}`);
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO candidates (
+         id, book_id, chapter_id, chapter_rev, type, payload_json, quote_anchor, status, reject_reason, source, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)`,
+    ).run(
+      id,
+      book.id,
+      input.chapterId ?? null,
+      input.chapterRev ?? null,
+      input.type,
+      JSON.stringify(input.payload),
+      input.quoteAnchor ?? "",
+      input.source ?? "ai_extract",
+      now,
+    );
+    return db
+      .prepare("SELECT * FROM candidates WHERE id = ?")
+      .get(id) as unknown as CandidateRow;
+  }
+
+  appendEvent(
+    slug: string,
+    input: {
+      chapterId?: string | null;
+      chapterRev?: number | null;
+      storyTime?: string;
+      kind?:
+        | "gain"
+        | "cost"
+        | "learn"
+        | "relation"
+        | "rule_new"
+        | "rule_break"
+        | "rule_expire"
+        | "character_shift"
+        | "state_change"
+        | "other";
+      actors?: string[];
+      premise?: string;
+      action: string;
+      outcome?: string;
+      delta?: Record<string, unknown>;
+      witnesses?: string[];
+      secretHint?: string;
+      irreversible?: boolean;
+      quoteAnchor?: string;
+    },
+  ): StoryEventRow {
+    const db = this.openBookDb(slug);
+    const book = db.prepare("SELECT id FROM books LIMIT 1").get() as
+      | { id: string }
+      | undefined;
+    if (!book) throw new Error(`Book not found: ${slug}`);
+    const maxRow = db
+      .prepare("SELECT COALESCE(MAX(seq), 0) AS m FROM story_events WHERE book_id = ?")
+      .get(book.id) as { m: number };
+    const seq = (maxRow?.m ?? 0) + 1;
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO story_events (
+         id, book_id, seq, chapter_id, chapter_rev, story_time, kind,
+         actors_json, premise, action, outcome, delta_json, witnesses_json,
+         secret_hint, irreversible, quote_anchor, quote_status, confirmed_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?)`,
+    ).run(
+      id,
+      book.id,
+      seq,
+      input.chapterId ?? null,
+      input.chapterRev ?? null,
+      input.storyTime ?? "",
+      input.kind ?? "state_change",
+      JSON.stringify(input.actors ?? []),
+      input.premise ?? "",
+      input.action,
+      input.outcome ?? "",
+      JSON.stringify(input.delta ?? {}),
+      JSON.stringify(input.witnesses ?? []),
+      input.secretHint ?? "",
+      input.irreversible ? 1 : 0,
+      input.quoteAnchor ?? "",
+      now,
+    );
+    return db
+      .prepare("SELECT * FROM story_events WHERE id = ?")
+      .get(id) as unknown as StoryEventRow;
+  }
+
+  resolveCandidate(
+    slug: string,
+    candidateId: string,
+    decision: "accepted" | "rejected",
+    rejectReason = "",
+  ): { candidate: CandidateRow; event?: StoryEventRow; promise?: PromiseRow } {
+    const db = this.openBookDb(slug);
+    const row = db
+      .prepare("SELECT * FROM candidates WHERE id = ?")
+      .get(candidateId) as unknown as CandidateRow | undefined;
+    if (!row) throw new Error(`Candidate not found: ${candidateId}`);
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE candidates SET status = ?, reject_reason = ?, resolved_at = ? WHERE id = ?`,
+    ).run(decision, decision === "rejected" ? rejectReason : "", now, candidateId);
+
+    const updated = db
+      .prepare("SELECT * FROM candidates WHERE id = ?")
+      .get(candidateId) as unknown as CandidateRow;
+
+    if (decision !== "accepted") return { candidate: updated };
+
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+    } catch {
+      payload = {};
+    }
+
+    if (row.type === "event" || row.type === "rule") {
+      const action = String(payload.action ?? payload.title ?? payload.summary ?? "").trim();
+      if (action) {
+        const ev = this.appendEvent(slug, {
+          chapterId: row.chapter_id,
+          chapterRev: row.chapter_rev,
+          storyTime: String(payload.storyTime ?? ""),
+          kind:
+            row.type === "rule"
+              ? "rule_new"
+              : ((payload.kind as "gain" | "cost" | "learn" | "relation" | "state_change" | "other") ?? "state_change"),
+          actors: Array.isArray(payload.actors) ? (payload.actors as string[]) : [],
+          action,
+          outcome: String(payload.outcome ?? ""),
+          irreversible: Boolean(payload.irreversible ?? true),
+          quoteAnchor: row.quote_anchor,
+        });
+        return { candidate: updated, event: ev };
+      }
+    }
+
+    if (row.type === "promise") {
+      const title = String(payload.title ?? payload.action ?? "").trim();
+      if (title) {
+        const pr = this.addPromise(slug, {
+          kind: payload.kind === "foreshadow" ? "foreshadow" : "promise",
+          title,
+          detail: String(payload.detail ?? payload.outcome ?? ""),
+          heat: typeof payload.heat === "number" ? payload.heat : 3,
+          originChapterNo: typeof payload.chapterNo === "number" ? payload.chapterNo : 1,
+          targetHint: String(payload.targetHint ?? ""),
+        });
+        return { candidate: updated, promise: pr };
+      }
+    }
+
+    if (row.type === "character") {
+      const name = String(payload.name ?? payload.title ?? "").trim();
+      if (name) {
+        this.upsertEntity(slug, {
+          kind: "character",
+          name,
+          publicBrief: String(payload.detail ?? payload.publicBrief ?? payload.action ?? name),
+          secretNote: String(payload.secretNote ?? ""),
+          actingHint: String(payload.actingHint ?? ""),
+        });
+      }
+    }
+
+    return { candidate: updated };
+  }
+
   exportBookMarkdown(slug: string): { path: string; content: string } {
     const detail = this.getBookDetail(slug);
     if (!detail) throw new Error(`Book not found: ${slug}`);
@@ -1006,6 +1249,18 @@ export interface StoryEventRow {
   confirmed_at: string;
 }
 
+export interface MemorySummaryRow {
+  id: string;
+  book_id: string;
+  scope: "chapter" | "arc" | "volume";
+  ref_id: string;
+  chapter_from: number;
+  chapter_to: number;
+  summary_3lines: string;
+  key_entities_json: string;
+  updated_at: string;
+}
+
 export interface BookDetail {
   book: BookRow;
   contract: StoryContractRow | null;
@@ -1015,4 +1270,5 @@ export interface BookDetail {
   promises: PromiseRow[];
   candidates: CandidateRow[];
   events: StoryEventRow[];
+  summaries: MemorySummaryRow[];
 }

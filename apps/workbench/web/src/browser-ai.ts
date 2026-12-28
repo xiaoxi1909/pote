@@ -393,7 +393,7 @@ function assignBrowserAxes(count: number, recent: SparkCard[]): SparkAxes[] {
 
 const DIVERGE_SYSTEM = `你是擅长寻找“真实世界摩擦感”的故事策展人。按指定坐标提出干脆、锋利、彼此彻底不同的两句话故事内核，标题不加《》。`;
 const EXPAND_SYSTEM = `你是追求阅读快感、因果严密的网文策划主编。扩写时确保载具/场景/时间线前后一致，第3章爽点紧扣核心机制并兑现真实利益或地位反转，代价严格贴合指定维度，写清 50-100 章的 longArcEngine。`;
-const AUDIT_SYSTEM = `你是冷酷较真的资深网文审稿编辑，只挑 5 类硬伤：logic_contradiction / rule_self_break / payoff_mismatch / cliche_echo / arc_dead_end。每条必须引用原话作为 evidence 并给出 fixHint。`;
+const AUDIT_SYSTEM = `你是冷酷较真但不吹毛求疵的资深网文审稿编辑，只挑真正影响逻辑与阅读的 5 类硬伤：logic_contradiction / rule_self_break / payoff_mismatch / cliche_echo / arc_dead_end。最多 4 条，宁缺毋滥；如果逻辑自洽且长线立得住，允许 issues 为空并给 8–10 分。每条必须引用原话作为 evidence 并给出 fixHint。`;
 
 export async function browserGenerateAiSeeds(
   provider: PublicModelProvider,
@@ -677,21 +677,51 @@ export async function browserRepairSpark(
     .map((it, i) => `${i + 1}. [${it.kind}] ${it.evidence} → ${it.fixHint}`)
     .join("\n");
   const userPrompt = [
-    `请对以下火花卡做精准修补，保住灵气只修硬伤：`,
-    `书名：${cleanTitle(card.title)}\n卖点：${card.hook}\n开场：${card.opening200}\n第3章爽点：${card.ch3Payoff}\n核心代价：${card.costAndLimit}\n长线发动机：${card.longArcEngine ?? ""}\n风险：${card.ch50DeathTrap}`,
+    `请对以下火花卡做精准修补，保住灵气只修硬伤；全卡核对时间戳、程序/身份权限与数字一致性，并同步更新 threeGates 三段门：`,
+    `书名：${cleanTitle(card.title)}\n卖点：${card.hook}\n开场：${card.opening200}\n第3章爽点：${card.ch3Payoff}\n核心代价：${card.costAndLimit}\n长线发动机：${card.longArcEngine ?? ""}${card.threeGates ? `\n三段门：初期「${card.threeGates.early}」→ 中期「${card.threeGates.mid}」→ 后期「${card.threeGates.late}」` : ""}\n风险：${card.ch50DeathTrap}`,
     issueLines ? `\n【审稿问题】\n${issueLines}` : "",
     note.trim() ? `\n【导演意见】${note.trim()}` : "",
-    `\n返回 JSON：{"sparks":[1条完整卡片]}，字段：title(不带《》), hook, opening200, ch3Payoff, costAndLimit, longArcEngine, ch50DeathTrap, tags。`,
+    `\n返回 JSON：{"sparks":[1条完整卡片]}，字段：title(不带《》), hook, opening200, ch3Payoff, costAndLimit, longArcEngine, threeGates(含 early/mid/late), ch50DeathTrap, tags。`,
   ]
     .filter(Boolean)
     .join("\n");
-  const res = await browserStructured(provider, apiKey, EXPAND_SYSTEM, userPrompt, validateSparks, {
-    temperature: 0.65,
-    maxTokens: 12288,
-  });
-  const first = res.data[0];
-  if (!first) throw new Error("修补返回为空");
-  const patched: SparkCard = { ...card, ...first, providerId: provider.id, providerName: provider.name, modelName: res.model };
+  const res = await browserStructured(
+    provider,
+    apiKey,
+    EXPAND_SYSTEM,
+    userPrompt,
+    (raw) => {
+      const o = raw as { sparks?: Array<Record<string, unknown>> };
+      if (!o || !Array.isArray(o.sparks) || o.sparks.length === 0) {
+        throw new Error("修补返回为空");
+      }
+      const first = o.sparks[0]!;
+      const tg = first.threeGates as { early?: string; mid?: string; late?: string } | undefined;
+      return {
+        title: cleanTitle(String(first.title ?? card.title)),
+        hook: String(first.hook ?? card.hook),
+        opening200: String(first.opening200 ?? card.opening200),
+        ch3Payoff: String(first.ch3Payoff ?? card.ch3Payoff),
+        costAndLimit: String(first.costAndLimit ?? card.costAndLimit),
+        longArcEngine: String(first.longArcEngine ?? card.longArcEngine ?? ""),
+        ch50DeathTrap: String(first.ch50DeathTrap ?? card.ch50DeathTrap),
+        tags: Array.isArray(first.tags) ? (first.tags as string[]) : card.tags,
+        ...(tg?.early && tg?.mid && tg?.late
+          ? { threeGates: { early: tg.early, mid: tg.mid, late: tg.late } }
+          : card.threeGates
+            ? { threeGates: card.threeGates }
+            : {}),
+      };
+    },
+    { temperature: 0.55, maxTokens: 12288 },
+  );
+  const patched: SparkCard = {
+    ...card,
+    ...res.data,
+    providerId: provider.id,
+    providerName: provider.name,
+    modelName: res.model,
+  };
   delete patched.audit;
   return patched;
 }
