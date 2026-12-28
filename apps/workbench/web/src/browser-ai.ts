@@ -1,4 +1,8 @@
 import type {
+  DistillResult,
+  DistilledTension,
+  EntryMode,
+  LivingSeed,
   PublicModelProvider,
   SeedTriple,
   SparkAudit,
@@ -738,4 +742,150 @@ export async function browserBuildLaunchPack(
     { temperature: 0.75, maxTokens: 10240 },
   );
   return res.data;
+}
+
+function findLeaksBrowser(text: string, stripped: string[]): string[] {
+  return stripped.filter((n) => n.trim().length >= 2 && text.includes(n.trim()));
+}
+
+export async function browserDistillFragment(
+  provider: PublicModelProvider,
+  apiKey: string,
+  rawFragment: string,
+  taste: string,
+): Promise<DistillResult> {
+  const userPrompt = [
+    `请对下面这段碎片执行「去字面蒸馏」：`,
+    `"""\n${rawFragment.trim()}\n"""`,
+    taste ? `\n【口味参考】${taste.slice(0, 800)}` : "",
+    `\n返回严格 JSON：{"strippedNouns":["名词1","职业/场所2"],"tensions":[{"id":"t1","label":"4-8字短标签","essence":"不含任何strippedNouns原词的一句话具体行为张力","humanStake":"利益/面子/生死赌注"}]}（输出恰好3条）。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const res = await browserStructured(
+    provider,
+    apiKey,
+    "你是擅长拆解戏剧张力味道的结构编辑。先把碎片里具体名词/地点/职业全部放进 strippedNouns，再提炼 3 条完全不含原词的具体行为张力。",
+    userPrompt,
+    (raw) => {
+      const o = raw as { strippedNouns?: unknown; tensions?: unknown };
+      if (!Array.isArray(o?.strippedNouns) || !Array.isArray(o?.tensions)) {
+        throw new Error("蒸馏 JSON 缺少 strippedNouns 或 tensions");
+      }
+      return {
+        strippedNouns: o.strippedNouns.map(String).filter(Boolean),
+        tensions: o.tensions as DistilledTension[],
+      };
+    },
+    { temperature: 0.7, maxTokens: 4096 },
+  );
+  const leakedTokens: Record<string, string[]> = {};
+  for (const t of res.data.tensions) {
+    const leaks = findLeaksBrowser(`${t.label} ${t.essence} ${t.humanStake}`, res.data.strippedNouns);
+    if (leaks.length > 0) leakedTokens[t.id] = leaks;
+  }
+  return { ...res.data, leakedTokens };
+}
+
+export async function browserPulseSparks(
+  provider: PublicModelProvider,
+  apiKey: string,
+  input: {
+    entryMode: EntryMode;
+    inputText?: string;
+    distilledTension?: DistilledTension;
+    moodHint?: string;
+    taste: string;
+    count?: number;
+  },
+): Promise<LivingSeed[]> {
+  const count = input.count ?? 6;
+  let instruction = "";
+  let sourceNote = "";
+  if (input.entryMode === "refract" && input.distilledTension) {
+    const t = input.distilledTension;
+    sourceNote = `二跳蒸馏：${t.label}`;
+    instruction = `【二跳折射模式 — 原文名词已物理剥离】\n- 核心行为张力：${t.essence}\n- 赌注：${t.humanStake}\n请自由投射到 ${count} 个完全不同的陌生世界！`;
+  } else {
+    const labelMap: Record<EntryMode, string> = {
+      emotion: "情绪底盘",
+      character: "人物与关系",
+      refract: "碎片二跳联想",
+      concept: "概念验货",
+    };
+    sourceNote = `${labelMap[input.entryMode]}：${(input.inputText ?? "").slice(0, 32)}`;
+    instruction = `【${labelMap[input.entryMode]}模式】起点：${input.inputText ?? ""}\n请给出 ${count} 粒风格拉开差距、可写长篇的故事活籽。`;
+  }
+  const res = await browserStructured(
+    provider,
+    apiKey,
+    "你是擅长捕捉让人心头一动的故事孵化器。只给简短鲜活的 6 粒故事活籽，用大白话讲人话，标题不加《》。",
+    `${instruction}\n${input.moodHint ? `口味偏好：${input.moodHint}` : ""}\n【品味记忆】\n${input.taste.slice(0, 1500)}\n返回 JSON：{"seeds":[{"title":"不带《》","oneLiner":"一句话","aliveFactor":"活在哪","arenaHint":"题材短词","threeDoors":["初期","中期","后期"],"tags":["标签"]}]}`,
+    (raw) => {
+      const o = raw as { seeds?: Array<Record<string, unknown>> };
+      if (!Array.isArray(o?.seeds) || o.seeds.length === 0) throw new Error("活籽结果为空");
+      return o.seeds;
+    },
+    { temperature: 0.98, maxTokens: 6144 },
+  );
+  return res.data.map((s) => ({
+    id: makeId(),
+    title: cleanTitle(String(s.title ?? "")),
+    oneLiner: String(s.oneLiner ?? ""),
+    aliveFactor: String(s.aliveFactor ?? ""),
+    arenaHint: String(s.arenaHint ?? ""),
+    threeDoors: Array.isArray(s.threeDoors) ? s.threeDoors.map(String) : [],
+    tags: Array.isArray(s.tags) ? s.tags.map(String).slice(0, 3) : [],
+    entryMode: input.entryMode,
+    sourceNote,
+    providerId: provider.id,
+    providerName: provider.name,
+    modelName: res.model,
+    createdAt: new Date().toISOString(),
+  }));
+}
+
+export async function browserGrowSeed(
+  provider: PublicModelProvider,
+  apiKey: string,
+  seed: LivingSeed,
+  extraNote: string,
+  taste: string,
+): Promise<SparkCard> {
+  const res = await browserStructured(
+    provider,
+    apiKey,
+    "你是追求阅读快感、因果严密的网文策划主编。将选中的活籽扩写为含 threeGates（初期/中期/后期）的完整提案卡。标题不加《》。",
+    `活籽：《${seed.title}》\n核心：${seed.oneLiner}\n活气：${seed.aliveFactor}\n三条门：${seed.threeDoors.join(" / ")}\n${extraNote ? `导演意见：${extraNote}` : ""}\n【品味记忆】${taste.slice(0, 1500)}\n返回 JSON：{"sparks":[{"title":"...","hook":"...","opening200":"...","ch3Payoff":"...","costAndLimit":"...","longArcEngine":"...","threeGates":{"early":"...","mid":"...","late":"..."},"ch50DeathTrap":"...","tags":["..."]}]}`,
+    (raw) => {
+      const o = raw as { sparks?: Array<Record<string, unknown>> };
+      if (!Array.isArray(o?.sparks) || !o.sparks[0]) throw new Error("扩写提案为空");
+      return o.sparks[0]!;
+    },
+    { temperature: 0.8, maxTokens: 8192 },
+  );
+  const r = res.data;
+  const gates = r.threeGates as { early?: string; mid?: string; late?: string } | undefined;
+  return {
+    id: makeId(),
+    title: cleanTitle(String(r.title ?? seed.title)),
+    hook: String(r.hook ?? seed.oneLiner),
+    opening200: String(r.opening200 ?? ""),
+    ch3Payoff: String(r.ch3Payoff ?? ""),
+    costAndLimit: String(r.costAndLimit ?? ""),
+    longArcEngine: String(r.longArcEngine ?? ""),
+    ...(gates?.early ? { threeGates: { early: gates.early, mid: gates.mid ?? "", late: gates.late ?? "" } } : {}),
+    ch50DeathTrap: String(r.ch50DeathTrap ?? ""),
+    tags: Array.isArray(r.tags) ? r.tags.map(String) : seed.tags,
+    blindLabel: seed.entryMode,
+    providerId: provider.id,
+    providerName: provider.name,
+    modelName: res.model,
+    seeds: { role: seed.sourceNote, rule: seed.oneLiner, emotion: seed.aliveFactor },
+    entryMode: seed.entryMode,
+    sourceNote: seed.sourceNote,
+    createdAt: new Date().toISOString(),
+    raceId: seed.id,
+    status: "active",
+  };
 }

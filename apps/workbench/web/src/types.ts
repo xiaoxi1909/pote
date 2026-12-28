@@ -63,6 +63,52 @@ export interface SparkAudit {
   checkedAt: string;
 }
 
+export type EntryMode = "emotion" | "character" | "refract" | "concept";
+
+export interface EntryModeMeta {
+  key: EntryMode;
+  label: string;
+  tagline: string;
+  placeholder: string;
+  starterChips: string[];
+}
+
+export interface DistilledTension {
+  id: string;
+  label: string;
+  essence: string;
+  humanStake: string;
+}
+
+export interface DistillResult {
+  strippedNouns: string[];
+  tensions: DistilledTension[];
+  leakedTokens: Record<string, string[]>;
+}
+
+export interface LivingSeed {
+  id: string;
+  title: string;
+  oneLiner: string;
+  aliveFactor: string;
+  arenaHint: string;
+  threeDoors: string[];
+  tags: string[];
+  entryMode: EntryMode;
+  sourceNote: string;
+  axes?: SparkAxes;
+  providerId: string;
+  providerName: string;
+  modelName: string;
+  createdAt: string;
+}
+
+export interface SparkThreeGates {
+  early: string;
+  mid: string;
+  late: string;
+}
+
 export interface SparkCard {
   id: string;
   title: string;
@@ -71,6 +117,7 @@ export interface SparkCard {
   ch3Payoff: string;
   costAndLimit: string;
   longArcEngine?: string;
+  threeGates?: SparkThreeGates;
   ch50DeathTrap: string;
   tags: string[];
   blindLabel: string;
@@ -78,6 +125,8 @@ export interface SparkCard {
   providerName: string;
   modelName: string;
   seeds: SeedTriple;
+  entryMode?: EntryMode;
+  sourceNote?: string;
   axes?: SparkAxes;
   audit?: SparkAudit;
   createdAt: string;
@@ -167,6 +216,7 @@ export interface AppStatePayload {
   libraryDir: string;
   models: PublicModelsConfig;
   presets: Record<ProviderPresetKey, PresetInfo>;
+  entryModes: Record<EntryMode, EntryModeMeta>;
   taste: string;
   books: BookSummary[];
   recentSparks: SparkCard[];

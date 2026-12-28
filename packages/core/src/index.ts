@@ -111,7 +111,31 @@ export type {
   SparkAxes,
   SparkCard,
   SparkRaceResult,
+  SparkThreeGates,
 } from "./spark.js";
+
+export {
+  DistillResultSchema,
+  DistilledTensionSchema,
+  ENTRY_MODES,
+  ENTRY_MODE_META,
+  GrownSparkSchema,
+  LivingSeedBatchSchema,
+  LivingSeedItemSchema,
+  ThreeGatesSchema,
+  distillFragment,
+  findNounLeaks,
+  growSparkSeed,
+  pulseSparks,
+} from "./refract.js";
+export type {
+  DistillResult,
+  DistilledTension,
+  EntryMode,
+  EntryModeMeta,
+  LivingSeed,
+  PulseInput,
+} from "./refract.js";
 
 export const CORE_VERSION = "0.2.0-m1";
 

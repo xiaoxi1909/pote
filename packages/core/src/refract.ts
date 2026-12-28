@@ -1,0 +1,429 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { callStructured, isProviderConfigured, type ModelProvider } from "./ai.js";
+import {
+  SparkBatchSchema,
+  assignSparkAxes,
+  cleanTitle,
+  type SparkAxes,
+  type SparkCard,
+} from "./spark.js";
+import type { LibraryStore } from "./storage.js";
+
+// ---------------------------------------------------------------------------
+// 4 True Entry Doors for Long-Form Web Novels
+// (Respects that great novels rarely start with a weird tabletop brainhole!)
+// ---------------------------------------------------------------------------
+
+export const ENTRY_MODES = ["emotion", "character", "refract", "concept"] as const;
+export type EntryMode = (typeof ENTRY_MODES)[number];
+
+export interface EntryModeMeta {
+  key: EntryMode;
+  label: string;
+  tagline: string;
+  placeholder: string;
+  starterChips: string[];
+}
+
+export const ENTRY_MODE_META: Record<EntryMode, EntryModeMeta> = {
+  emotion: {
+    key: "emotion",
+    label: "情绪底盘",
+    tagline: "经典耐写主线 + 一个新鲜切口（最适合百万字长篇）",
+    placeholder: "写下你现在最想读的那口感觉，比如：表面稳如老狗、暗地里把大人物算计到骨头里；或：一直被压着的小人物终于翻身护短……",
+    starterChips: [
+      "底层小人物靠信息差一步步撬动大势力",
+      "稳健发育、不惹事但谁碰底线就掀桌",
+      "表面废柴/不起眼，私下里攥着全城命脉",
+      "两个聪明人互相试探又被迫背靠背",
+    ],
+  },
+  character: {
+    key: "character",
+    label: "人物与关系",
+    tagline: "先立一个带劲的人，或一对撕扯不断的关系",
+    placeholder: "写一个让你觉得有意思的人物性格、毛病或关系状态，比如：抠门到极点却愿意为陌生孩子砸锅卖铁的老油条；或：一对各怀鬼胎的师徒……",
+    starterChips: [
+      "嘴上最怂最怕死，关键时刻偏偏不肯退一步",
+      "心狠手辣但极度护短的野心家",
+      "曾经是死对头，如今被迫绑在同一条船上",
+      "装高人装到停不下来、其实天天怕露馅",
+    ],
+  },
+  refract: {
+    key: "refract",
+    label: "碎片二跳联想",
+    tagline: "去字面抽味道 → 物理隔离原词 → 跳进完全陌生的世界",
+    placeholder: "丢进来任何一句真实碎片：离谱新闻、冷门行规、吵架场面、职场见闻、甚至一句让你不舒服的话……",
+    starterChips: [
+      "老小区业委会换届审计，结果查出全员装傻共用三枚假公章",
+      "二手车商调表行规：买主其实都知道有假，大家都在演一场体面的戏",
+      "家族群里平时最穷的亲戚，突然替全族垫付了最尴尬的一笔债",
+      "店长天天画大饼，但真正撑住整家店的保洁阿姨准备月底走人",
+    ],
+  },
+  concept: {
+    key: "concept",
+    label: "概念验货",
+    tagline: "确实想玩大设定时，先过「三段门 / 50 章寿命测试」",
+    placeholder: "写一个你想试的大设定或反常识假设（不用很完整），比如：人死后没结清的恩怨会变成实物被拍卖；或：灵气只能靠做亏心事攒出来……",
+    starterChips: [
+      "人人都在争长生，只有主角在偷偷做“让人安稳死去”的买卖",
+      "越是真话越没人信，但只要写进契约里就会被世界强制兑现",
+      "整座城每到月底都会悄悄删掉一个不起眼的旧职业",
+      "主角能看见别人最不敢赌的那一步，但每次看穿都要押上自己一件东西",
+    ],
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Step 1 (Refract Mode Only): Physical Token Stripping ("去字面蒸馏")
+// ---------------------------------------------------------------------------
+
+export const DistilledTensionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1).max(30),
+  essence: z.string().min(1).max(160),
+  humanStake: z.string().min(1).max(120),
+});
+
+export const DistillResultSchema = z.object({
+  strippedNouns: z.array(z.string().min(1)).min(1).max(16),
+  tensions: z.array(DistilledTensionSchema).min(2).max(4),
+});
+
+export type DistilledTension = z.infer<typeof DistilledTensionSchema>;
+export interface DistillResult {
+  strippedNouns: string[];
+  tensions: DistilledTension[];
+  leakedTokens: Record<string, string[]>;
+}
+
+/**
+ * Pure check: detects if any stripped literal noun leaked back into a tension.
+ */
+export function findNounLeaks(
+  text: string,
+  strippedNouns: readonly string[],
+): string[] {
+  const hits: string[] = [];
+  for (const noun of strippedNouns) {
+    const clean = noun.trim();
+    if (clean.length >= 2 && text.includes(clean)) {
+      hits.push(clean);
+    }
+  }
+  return hits;
+}
+
+const DISTILL_SYSTEM = `你是一位擅长拆解“戏剧张力味道”的结构编辑。
+你的唯一任务是把用户丢进来的一段现实碎片，做**彻底的去字面蒸馏**：
+1. 先把碎片里所有具体的名词、物品、职业、场所、称谓全部挑出来放进 strippedNouns（剥离清单）。
+2. 再提炼 3 条**完全不含 strippedNouns 中任何一个词**的「行为张力味道」。
+3. 每条张力必须写清楚**具体的行为动作与利益拉扯**（谁在什么关系里隐瞒/冒领/共谋/让利/装傻/拿捏谁），写得让人一看就觉得“这股劲儿好带感”，绝不要写成“关于人性与背叛”这种空话！`;
+
+export async function distillFragment(
+  provider: ModelProvider,
+  rawFragment: string,
+  taste?: string,
+): Promise<DistillResult> {
+  const text = rawFragment.trim();
+  if (!text) {
+    throw new Error("请先粘贴一句真实碎片（新闻、行规、场面或感受）");
+  }
+  const userPrompt = [
+    `请对下面这段碎片执行「去字面蒸馏」：`,
+    `"""\n${text}\n"""`,
+    taste?.trim() ? `\n【读者口味参考】${taste.slice(0, 800)}` : "",
+    `\n返回严格 JSON：`,
+    `{"strippedNouns":["具体名词1","场所/职业2","物品3"], "tensions":[{"id":"t1","label":"4-8字短标签","essence":"不含任何strippedNouns原词的一句话具体行为张力","humanStake":"这里面让人喘不过气或拍案叫绝的利益/面子/生死赌注"}]}`,
+    `要求：输出恰好 3 条方向各异的 tensions（分别抓取：① 利益共谋或漏洞 ② 权力/信息不对等 ③ 情感或面子反差）。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const res = await callStructured(
+    provider,
+    DISTILL_SYSTEM,
+    userPrompt,
+    DistillResultSchema,
+    { temperature: 0.7, maxTokens: 4096, timeoutMs: 90_000 },
+  );
+
+  const leakedTokens: Record<string, string[]> = {};
+  for (const t of res.data.tensions) {
+    const leaks = findNounLeaks(
+      `${t.label} ${t.essence} ${t.humanStake}`,
+      res.data.strippedNouns,
+    );
+    if (leaks.length > 0) leakedTokens[t.id] = leaks;
+  }
+
+  return {
+    strippedNouns: res.data.strippedNouns,
+    tensions: res.data.tensions.map((t, idx) => ({
+      ...t,
+      id: t.id || `t${idx + 1}`,
+    })),
+    leakedTokens,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Step 2 (All 4 Doors): Fast Living Seed Pulse ("先看 6 粒活籽")
+// ---------------------------------------------------------------------------
+
+export const LivingSeedItemSchema = z.object({
+  title: z.string().min(1).max(36),
+  oneLiner: z.string().min(1).max(160),
+  aliveFactor: z.string().min(1).max(120),
+  arenaHint: z.string().min(1).max(40),
+  threeDoors: z.array(z.string().min(1)).min(2).max(3),
+  tags: z.array(z.string().min(1)).max(3).default([]),
+});
+
+export const LivingSeedBatchSchema = z.object({
+  seeds: z.array(LivingSeedItemSchema).min(3).max(8),
+});
+
+export interface LivingSeed extends z.infer<typeof LivingSeedItemSchema> {
+  id: string;
+  entryMode: EntryMode;
+  sourceNote: string;
+  axes?: SparkAxes;
+  providerId: string;
+  providerName: string;
+  modelName: string;
+  createdAt: string;
+}
+
+const PULSE_SYSTEM = `你是擅长捕捉“让人心头一动”的故事孵化器。
+你不用急着写出百科全书、也不要写桌游规则说明书；你现在只负责给出 **6 粒简短、鲜活、彼此风格拉开差距的「故事活籽」**。
+
+每粒活籽只说 4 句人话：
+- title：自然抓人的暂定书名（不带《》）
+- oneLiner：一句大白话讲清“什么人卡在什么带劲的处境里，或者这书最抓人的反差在哪”
+- aliveFactor：说清这粒籽到底“活”在哪——是一股爽感、一种人物化学反应、一个让人心里发紧的关系，还是一个能滚大的切口？
+- threeDoors：顺着这粒籽能打开的 3 个完全不同阶段/方向的故事发展（证明它不是一锤子买卖，能写长！）
+
+长篇网文不需要强行怪脑洞——经典的稳健欲望底盘加一个鲜活切口，往往比奇葩规则更耐写。`;
+
+export interface PulseInput {
+  entryMode: EntryMode;
+  inputText?: string;
+  /** Used in `refract` mode: ONLY the distilled tension passes through (original nouns physically excluded!) */
+  distilledTension?: DistilledTension;
+  moodHint?: string;
+  useOrthogonalAxes?: boolean;
+  count?: number;
+}
+
+export async function pulseSparks(
+  store: LibraryStore,
+  provider: ModelProvider,
+  input: PulseInput,
+): Promise<LivingSeed[]> {
+  if (!isProviderConfigured(provider)) {
+    throw new Error(`模型「${provider.name}」尚未配置 API Key`);
+  }
+
+  const count = input.count ?? 6;
+  const taste = store.readTaste().slice(0, 1800);
+  const history = store.readJsonFile<SparkCard[]>(store.sparksPath, []);
+  const axesList = input.useOrthogonalAxes
+    ? assignSparkAxes(count, history)
+    : [];
+
+  let entryInstruction = "";
+  let sourceNote = "";
+
+  if (input.entryMode === "refract" && input.distilledTension) {
+    // CRITICAL ARCHITECTURAL GUARANTEE:
+    // The raw original fragment is NOT interpolated here — Call 2 literally cannot copy its nouns!
+    const t = input.distilledTension;
+    sourceNote = `二跳蒸馏：${t.label}`;
+    entryInstruction = [
+      `【二跳折射模式 — 把下面这股“无名张力味道”自由投射到 ${count} 个完全不同的陌生世界里】`,
+      `- 核心行为张力：${t.essence}`,
+      `- 利益/面子/生死赌注：${t.humanStake}`,
+      `请分别投射到不同体裁、不同时代或不同尺度的世界（如古代江湖、仙门秩序、都市商战、近未来、边境军镇、乡镇人情等），让同一股味道长出完全意想不到的 ${count} 个故事！`,
+    ].join("\n");
+  } else if (input.entryMode === "emotion") {
+    const raw = input.inputText?.trim() || "稳扎稳打又爽快翻盘、让读者一口气追到底的长篇网文";
+    sourceNote = `情绪底盘：${raw.slice(0, 32)}`;
+    entryInstruction = [
+      `【情绪底盘模式】用户想读的核心情绪体验是：${raw}`,
+      `请给出 ${count} 粒“经典耐写长篇底盘 + 1 个新鲜具体切口”的活籽。重点放在**可持续的主角欲望、清晰升级路径与稳稳兑现的情绪回报**上，不必强行发明离奇规则。`,
+    ].join("\n");
+  } else if (input.entryMode === "character") {
+    const raw = input.inputText?.trim() || "一个让人一见就记住、自带反差毛病和强烈执念的主角";
+    sourceNote = `人物与关系：${raw.slice(0, 32)}`;
+    entryInstruction = [
+      `【人物与关系模式】用户给出的人物/关系起点是：${raw}`,
+      `请围绕这种性格或关系火花，生出 ${count} 粒**不同世界、不同对手戏、一旦碰面就会擦出火星**的故事活籽。先让“人”活起来，世界观退居后台服务于人物碰撞。`,
+    ].join("\n");
+  } else {
+    const raw = input.inputText?.trim() || "一个能打开 50 道不同冲突门的长线微创新设定";
+    sourceNote = `概念验货：${raw.slice(0, 32)}`;
+    entryInstruction = [
+      `【概念验货模式】用户想探索的核心概念起点是：${raw}`,
+      `请衍生出 ${count} 粒**真正改写了人们利益算计、能撑住 50–100 章**的故事活籽。拒绝一次性抖包袱的奇观谜题——在 threeDoors 里明确写出它初期、中期、后期分别怎么玩出新冲突。`,
+    ].join("\n");
+  }
+
+  const axesHint =
+    axesList.length > 0
+      ? `\n【可选防撞车坐标（请各取一条参考）】\n` +
+        axesList
+          .map((ax, i) => `[${i + 1}] ${ax.arena} ｜ ${ax.driver} ｜ 代价=${ax.cost}`)
+          .join("\n")
+      : "";
+
+  const userPrompt = [
+    entryInstruction,
+    axesHint,
+    input.moodHint?.trim() ? `\n【额外口味偏好】${input.moodHint.trim()}` : "",
+    taste ? `\n【读者品味记忆（taste.md）】\n${taste}` : "",
+    `\n请返回严格 JSON：{"seeds":[...${count}条]}`,
+    `每条包含：title(书名不带《》), oneLiner(一句大白话), aliveFactor(它活在哪), arenaHint(题材/世界短词), threeDoors(2-3条不同阶段的故事走向), tags(2-3个短标签)。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const res = await callStructured(
+    provider,
+    PULSE_SYSTEM,
+    userPrompt,
+    LivingSeedBatchSchema,
+    { temperature: Math.min(1.05, (provider.temperature ?? 0.95) + 0.03), maxTokens: 6144, timeoutMs: 120_000 },
+  );
+
+  return res.data.seeds.map((item, idx) => {
+    const ax = axesList[idx];
+    return {
+      ...item,
+      title: cleanTitle(item.title),
+      tags: item.tags ?? [],
+      id: randomUUID(),
+      entryMode: input.entryMode,
+      sourceNote,
+      ...(ax ? { axes: ax } : {}),
+      providerId: provider.id,
+      providerName: provider.name,
+      modelName: res.model,
+      createdAt: new Date().toISOString(),
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Step 3: Grow ONE Chosen Living Seed Into a Full Pitch Card (+ 3-Gate Test)
+// ---------------------------------------------------------------------------
+
+export const ThreeGatesSchema = z.object({
+  early: z.string().min(1).max(200),
+  mid: z.string().min(1).max(200),
+  late: z.string().min(1).max(200),
+});
+
+export const GrownSparkSchema = z.object({
+  sparks: z
+    .array(
+      z.object({
+        title: z.string().min(1).max(40),
+        hook: z.string().min(1).max(200),
+        opening200: z.string().min(1).max(520),
+        ch3Payoff: z.string().min(1).max(340),
+        costAndLimit: z.string().min(1).max(260),
+        longArcEngine: z.string().min(1).max(320),
+        threeGates: ThreeGatesSchema,
+        ch50DeathTrap: z.string().min(1).max(260),
+        tags: z.array(z.string().min(1)).max(4).default([]),
+      }),
+    )
+    .min(1)
+    .max(2),
+});
+
+const GROW_SYSTEM = `你是追求阅读快感、因果严密、懂得百万字连载规律的网文策划主编。
+用户刚才从一堆活籽里挑中了真正“打动自己”的这一粒。请你帮他长成一份**能直接拍板开书、且经得起 50–100 章考验**的完整提案：
+- hook：不超过 45 字大白话，一眼看清核心欲望/反差与追读理由；
+- opening200：150–220 字具体第一幕现场，载具/地点/时间线前后严丝合缝；
+- ch3Payoff：用主角的核心本事、性格或处境完成一次真实的利益/情绪/地位反转；
+- costAndLimit：真实卡住主角的压力源（**可以是劲敌、死期、秘密、债务、两难立场或规则代价**——完全不必强编超自然惩罚！）；
+- longArcEngine：写清 50–100 章怎么一级级滚大；
+- threeGates（三段门 / 50 章寿命测试）：明确写出 **early（前 20 章怎么活下来拿第一口甜头）/ mid（20–60 章换什么更猛的牌桌和对手）/ late（60 章后怎么掀开更大的秩序或真相）**；
+- ch50DeathTrap：诚实提醒最容易写薄或跑偏的风险。
+标题不加书名号，全程自然中文。`;
+
+export async function growSparkSeed(
+  store: LibraryStore,
+  provider: ModelProvider,
+  seed: LivingSeed,
+  extraNote?: string,
+): Promise<SparkCard> {
+  if (!isProviderConfigured(provider)) {
+    throw new Error(`模型「${provider.name}」尚未配置 API Key`);
+  }
+
+  const taste = store.readTaste().slice(0, 2000);
+  const userPrompt = [
+    `请将下面这粒用户亲手选中的「活籽」扩写为 1 张完整的长篇开书提案卡：`,
+    `- 起点门类：${ENTRY_MODE_META[seed.entryMode].label}（${seed.sourceNote}）`,
+    `- 暂定书名：${cleanTitle(seed.title)}`,
+    `- 一句话核心：${seed.oneLiner}`,
+    `- 这粒籽活在哪：${seed.aliveFactor}`,
+    `- 题材/世界：${seed.arenaHint}`,
+    `- 预想的三条发展门：${seed.threeDoors.join(" / ")}`,
+    seed.axes
+      ? `- 参考坐标：舞台=${seed.axes.arena}｜驱动=${seed.axes.driver}｜代价=${seed.axes.cost}｜长线=${seed.axes.escalation}`
+      : "",
+    extraNote?.trim() ? `\n【导演微调指令】${extraNote.trim()}` : "",
+    taste ? `\n【读者品味记忆（taste.md）】\n${taste}` : "",
+    `\n返回严格 JSON：{"sparks":[1条]}，字段：title, hook, opening200, ch3Payoff, costAndLimit, longArcEngine, threeGates:{"early":"...","mid":"...","late":"..."}, ch50DeathTrap, tags。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const res = await callStructured(
+    provider,
+    GROW_SYSTEM,
+    userPrompt,
+    GrownSparkSchema,
+    { temperature: 0.8, maxTokens: 8192, timeoutMs: 120_000 },
+  );
+
+  const raw = res.data.sparks[0];
+  if (!raw) throw new Error("扩写提案结果为空");
+
+  const card: SparkCard = {
+    title: cleanTitle(raw.title),
+    hook: raw.hook,
+    opening200: raw.opening200,
+    ch3Payoff: raw.ch3Payoff,
+    costAndLimit: raw.costAndLimit,
+    longArcEngine: raw.longArcEngine,
+    threeGates: raw.threeGates,
+    ch50DeathTrap: raw.ch50DeathTrap,
+    tags: raw.tags ?? seed.tags,
+    id: randomUUID(),
+    blindLabel: ENTRY_MODE_META[seed.entryMode].label,
+    providerId: provider.id,
+    providerName: provider.name,
+    modelName: res.model,
+    seeds: { role: seed.sourceNote, rule: seed.oneLiner, emotion: seed.aliveFactor },
+    entryMode: seed.entryMode,
+    sourceNote: seed.sourceNote,
+    ...(seed.axes ? { axes: seed.axes } : {}),
+    createdAt: new Date().toISOString(),
+    raceId: seed.id,
+    status: "active",
+  };
+
+  // Validate cleanly via GrownSparkSchema above
+  const history = store.readJsonFile<SparkCard[]>(store.sparksPath, []);
+  store.writeJsonFile(store.sparksPath, [card, ...history].slice(0, 60));
+
+  return card;
+}

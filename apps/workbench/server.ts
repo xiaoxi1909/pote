@@ -2,16 +2,20 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, resolve } from "node:path";
 import {
+  ENTRY_MODE_META,
   LibraryStore,
   PROVIDER_PRESETS,
   auditSparkCard,
   createBookFromSpark,
+  distillFragment,
   generateAiSeeds,
   generateSparks,
   getProviderForRole,
+  growSparkSeed,
   isProviderConfigured,
   loadModelsConfig,
   mixSparks,
+  pulseSparks,
   readRuntimeConfig,
   repairSparkCard,
   rollSeeds,
@@ -19,6 +23,9 @@ import {
   saveModelsConfig,
   testProvider,
   toPublicModelsConfig,
+  type DistilledTension,
+  type EntryMode,
+  type LivingSeed,
   type ModelProvider,
   type ModelRole,
   type SeedTriple,
@@ -145,6 +152,7 @@ async function handleApi(
       libraryDir: store.rootDir,
       models: toPublicModelsConfig(models),
       presets: PROVIDER_PRESETS,
+      entryModes: ENTRY_MODE_META,
       taste: store.readTaste(),
       books,
       recentSparks: recentSparks.slice(0, 24),
@@ -256,7 +264,65 @@ async function handleApi(
     return true;
   }
 
-  // Spark lab: generate sparks (2-stage diverge->expand with orthogonal axes)
+  // Story Refraction: Step 1 - physical noun stripping ("去字面蒸馏")
+  if (method === "POST" && pathname === "/api/sparks/distill") {
+    const body = await readJsonBody<{ rawFragment: string }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先配置并启用「构思火花」模型 API Key" });
+      return true;
+    }
+    const result = await distillFragment(provider, body.rawFragment ?? "", store.readTaste());
+    sendJson(res, 200, result);
+    return true;
+  }
+
+  // Story Refraction: Step 2 - fast 6 living seeds from any of the 4 entry doors
+  if (method === "POST" && pathname === "/api/sparks/pulse") {
+    const body = await readJsonBody<{
+      entryMode: EntryMode;
+      inputText?: string;
+      distilledTension?: DistilledTension;
+      moodHint?: string;
+      useOrthogonalAxes?: boolean;
+      count?: number;
+    }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先配置并启用「构思火花」模型 API Key" });
+      return true;
+    }
+    const seeds = await pulseSparks(store, provider, {
+      entryMode: body.entryMode ?? "emotion",
+      ...(body.inputText ? { inputText: body.inputText } : {}),
+      ...(body.distilledTension ? { distilledTension: body.distilledTension } : {}),
+      ...(body.moodHint ? { moodHint: body.moodHint } : {}),
+      ...(body.useOrthogonalAxes !== undefined
+        ? { useOrthogonalAxes: body.useOrthogonalAxes }
+        : {}),
+      ...(body.count ? { count: body.count } : {}),
+    });
+    sendJson(res, 200, { seeds });
+    return true;
+  }
+
+  // Story Refraction: Step 3 - grow ONE chosen living seed into a full pitch card
+  if (method === "POST" && pathname === "/api/sparks/grow") {
+    const body = await readJsonBody<{ seed: LivingSeed; extraNote?: string }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先配置并启用「构思火花」模型 API Key" });
+      return true;
+    }
+    const card = await growSparkSeed(store, provider, body.seed, body.extraNote);
+    sendJson(res, 200, { card });
+    return true;
+  }
+
+  // Spark lab: generate sparks (2-stage diverge->expand; orthogonal axes opt-in)
   if (method === "POST" && pathname === "/api/sparks/generate") {
     const body = await readJsonBody<{
       seeds?: SeedTriple;
@@ -264,6 +330,7 @@ async function handleApi(
       mode?: "free" | "seeded";
       moodHint?: string;
       feedback?: string;
+      useOrthogonalAxes?: boolean;
       blindRace?: boolean;
       countPerModel?: number;
     }>(req);
@@ -284,6 +351,9 @@ async function handleApi(
       ...(body.mode ? { mode: body.mode } : {}),
       ...(body.moodHint ? { moodHint: body.moodHint } : {}),
       ...(body.feedback ? { feedback: body.feedback } : {}),
+      ...(body.useOrthogonalAxes !== undefined
+        ? { useOrthogonalAxes: body.useOrthogonalAxes }
+        : {}),
       ...(body.countPerModel ? { countPerModel: body.countPerModel } : {}),
     });
     sendJson(res, 200, race);

@@ -250,6 +250,12 @@ export const SparkBatchSchema = z.object({
   sparks: z.array(SparkItemSchema).min(1).max(6),
 });
 
+export interface SparkThreeGates {
+  early: string;
+  mid: string;
+  late: string;
+}
+
 export interface SparkCard extends z.infer<typeof SparkItemSchema> {
   id: string;
   blindLabel: string;
@@ -257,6 +263,9 @@ export interface SparkCard extends z.infer<typeof SparkItemSchema> {
   providerName: string;
   modelName: string;
   seeds: SeedTriple;
+  entryMode?: "emotion" | "character" | "refract" | "concept";
+  sourceNote?: string;
+  threeGates?: SparkThreeGates;
   axes?: SparkAxes;
   audit?: SparkAudit;
   createdAt: string;
@@ -409,6 +418,7 @@ export async function generateSparks(
     mode?: "free" | "seeded";
     moodHint?: string;
     feedback?: string;
+    useOrthogonalAxes?: boolean;
     countPerModel?: number;
   },
 ): Promise<SparkRaceResult> {
@@ -454,18 +464,23 @@ export async function generateSparks(
 
   const settled = await Promise.allSettled(
     activeProviders.map(async (provider) => {
-      // Assign strictly orthogonal structural coordinates per model batch
-      const axesList = assignSparkAxes(count, history);
-      const axisLines = axesList
-        .map(
-          (ax, i) =>
-            `[${i}] 世界舞台：${ax.arena} ｜ 主角驱动：${ax.driver} ｜ 核心代价轴：${ax.cost} ｜ 长线升级轴：${ax.escalation}`,
-        )
-        .join("\n");
+      // Orthogonal structural axes are now OPT-IN (default false) so creativity breathes freely!
+      const axesList = input.useOrthogonalAxes ? assignSparkAxes(count, history) : [];
+      const axisLines =
+        axesList.length > 0
+          ? axesList
+              .map(
+                (ax, i) =>
+                  `[${i}] 世界舞台：${ax.arena} ｜ 主角驱动：${ax.driver} ｜ 核心代价轴：${ax.cost} ｜ 长线升级轴：${ax.escalation}`,
+              )
+              .join("\n")
+          : "";
 
       // STAGE 1: Lightweight divergence into concrete 2-line story kernels
       const stage1Prompt = [
-        `请按下方 ${count} 组彼此正交的戏剧坐标，各自构思 1 个**两句话就能讲清摩擦感与利益算计**的原创长篇故事内核：`,
+        axesList.length > 0
+          ? `请按下方 ${count} 组彼此正交的戏剧坐标，各自构思 1 个**两句话就能讲清摩擦感与利益算计**的原创长篇故事内核：`
+          : `请自由联想出 ${count} 个**风格/时代/核心驱动彼此拉开差距、两句话就能让人想追看**的原创长篇故事内核：`,
         axisLines,
         seedSection ? `\n${seedSection}` : "",
         recentSummary
@@ -489,14 +504,16 @@ export async function generateSparks(
       const kernelLines = stage1.data.kernels
         .slice(0, count)
         .map((k, i) => {
-          const ax = axesList[k.index] ?? axesList[i] ?? axesList[0]!;
+          const ax = axesList[k.index] ?? axesList[i];
           return [
             `### 内核 ${i + 1}：${cleanTitle(k.title)}`,
-            `- 坐标：${ax.arena} / ${ax.driver} / 代价=${ax.cost} / 长线=${ax.escalation}`,
+            ax ? `- 坐标：${ax.arena} / ${ax.driver} / 代价=${ax.cost} / 长线=${ax.escalation}` : "",
             `- 核心摩擦：${k.coreFriction}`,
             `- 现实质感：${k.realTexture}`,
             `- 升级跨度：${k.arcJump}`,
-          ].join("\n");
+          ]
+            .filter(Boolean)
+            .join("\n");
         })
         .join("\n\n");
 
@@ -606,6 +623,9 @@ export async function auditSparkCard(
     `【第 3 章爽点】${card.ch3Payoff}`,
     `【核心代价】${card.costAndLimit}`,
     card.longArcEngine ? `【长线升级发动机】${card.longArcEngine}` : `【长线升级发动机】（未填写）`,
+    card.threeGates
+      ? `【三段门检验】初期：${card.threeGates.early}｜中期：${card.threeGates.mid}｜后期：${card.threeGates.late}`
+      : "",
     `【自报 50 章风险】${card.ch50DeathTrap}`,
     peerDigest ? `\n【同批或近期其他卡片（用于核查 cliche_echo 撞梗）】\n${peerDigest}` : "",
     `\n返回严格 JSON：{"score": 1-10整数, "verdict": "pass|warn|fix", "summary": "一句直白总评", "issues": [{"kind": "logic_contradiction|rule_self_break|payoff_mismatch|cliche_echo|arc_dead_end", "severity": "high|medium|low", "evidence": "引用卡片原话/冲突细节", "fixHint": "具体改法"}]}`,
@@ -856,6 +876,9 @@ export async function createBookFromSpark(
     `- 第3章首次小爽点：${spark.ch3Payoff}`,
     `- 代价与限制：${spark.costAndLimit}`,
     spark.longArcEngine ? `- 长线升级发动机：${spark.longArcEngine}` : "",
+    spark.threeGates
+      ? `- 三段门规划：初期（${spark.threeGates.early}）→ 中期（${spark.threeGates.mid}）→ 后期（${spark.threeGates.late}）`
+      : "",
     `- 50章防崩提醒：${spark.ch50DeathTrap}`,
     directorNote?.trim() ? `\n【导演修改意见】${directorNote.trim()}` : "",
     `\n【导演品味记忆】\n${taste}`,

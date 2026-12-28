@@ -10,14 +10,18 @@ import {
   assignSparkAxes,
   auditSparkCard,
   cleanTitle,
+  distillFragment,
   extractJsonBlock,
+  findNounLeaks,
   generateSparks,
   getChatEndpoint,
   getSchemaVersion,
+  growSparkSeed,
   listTables,
   loadModelsConfig,
   maskKey,
   openDatabase,
+  pulseSparks,
   readRuntimeConfig,
   repairSparkCard,
   rollSeeds,
@@ -331,6 +335,7 @@ describe("@novelos/core multi-model config & spark seeds", () => {
 
       const race = await generateSparks(store, [provider], {
         realSlice: "老小区业委会换届审计发现三份假公章",
+        useOrthogonalAxes: true,
         countPerModel: 2,
       });
       expect(calls).toBe(2); // Stage 1 diverge + Stage 2 expand
@@ -352,6 +357,147 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(repaired.hook).toBe("统一后的铁轨夜班车卖点");
       expect(repaired.audit).toBeUndefined();
       expect(calls).toBe(4);
+    } finally {
+      store.closeAll();
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    }
+  });
+
+  it("physically isolates original nouns during two-hop refraction and grows living seeds with threeGates", async () => {
+    expect(findNounLeaks("业委会偷偷藏了印章", ["业委会", "公章"])).toEqual(["业委会"]);
+    expect(findNounLeaks("熟人圈子集体装傻掩盖共同亏空", ["业委会", "老小区", "假公章"])).toEqual([]);
+
+    const dir = createTempDir();
+    const store = new LibraryStore(dir);
+    let capturedPulsePrompt = "";
+
+    const mockServer = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const ch of req) chunks.push(Buffer.from(ch));
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      const sys = body.messages[0]?.content ?? "";
+      const usr = body.messages[1]?.content ?? "";
+      let payload: unknown;
+
+      if (sys.includes("去字面蒸馏")) {
+        payload = {
+          strippedNouns: ["老小区", "业委会", "假公章"],
+          tensions: [
+            {
+              id: "t1",
+              label: "体面共谋",
+              essence: "一群表面客气的熟人明知彼此都在做假，却合力把唯一想查清账目的人排挤出局",
+              humanStake: "掀桌子大家一起完蛋，忍着则慢慢被吞光",
+            },
+            {
+              id: "t2",
+              label: "沉默筹码",
+              essence: "最不起眼的底层看守手里攥着所有人不敢翻开的旧底账",
+              humanStake: "说出去先死，不说就要替所有人背黑锅",
+            },
+          ],
+        };
+      } else if (sys.includes("故事孵化器")) {
+        capturedPulsePrompt = usr;
+        payload = {
+          seeds: [
+            {
+              title: "边关军饷册",
+              oneLiner: "新来的小吏发现全营将领都在吃空饷，还默许他一起签字",
+              aliveFactor: "每个人都在演戏，看谁先沉不住气掀桌子",
+              arenaHint: "古代军镇",
+              threeDoors: ["初期保命站队", "中期借查饷换人", "后期牵出京城兵部"],
+              tags: ["古风", "权谋"],
+            },
+            {
+              title: "星舰补给站",
+              oneLiner: "货舱记录比实际少了三成氧气，舰长微笑着让他划掉",
+              aliveFactor: "生死攸关的封闭共谋感",
+              arenaHint: "科幻悬疑",
+              threeDoors: ["初期摸清真缺口", "中期联合底层船员", "后期逼出航线阴谋"],
+              tags: ["科幻", "悬疑"],
+            },
+            {
+              title: "宗门外务堂",
+              oneLiner: "杂役管事发现长老们联手虚报灵矿产量",
+              aliveFactor: "弱小人物反向拿捏上位者把柄",
+              arenaHint: "仙侠秩序",
+              threeDoors: ["初期换取资源筑基", "中期挑拨长老内斗", "后期重定外务规矩"],
+              tags: ["仙侠", "权谋"],
+            },
+          ],
+        };
+      } else {
+        payload = {
+          sparks: [
+            {
+              title: "边关军饷册",
+              hook: "边关全营都在吃空饷，逼新来的文书一起画押。",
+              opening200: "大雪封关，账房油灯下多出一叠不存在的阵亡名单。",
+              ch3Payoff: "用两本错位账册让副将自吐三百两银子买平安。",
+              costAndLimit: "签一次字就把自己绑进了同谋船里。",
+              longArcEngine: "从一座驿堡的空饷一路查到中军与京城世家。",
+              threeGates: {
+                early: "在百夫长与校尉夹缝里保住性命、拿到第一份护身把柄",
+                mid: "升任军需副使，借整顿边仓洗牌地方军头",
+                late: "揭开朝堂与外敌借空饷互喂的大局并重立军制",
+              },
+              ch50DeathTrap: "防止写成枯燥的查账流水。",
+              tags: ["古风", "权谋"],
+            },
+          ],
+        };
+      }
+
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          model: "mock-refract",
+          choices: [{ finish_reason: "stop", message: { content: JSON.stringify(payload) } }],
+        }),
+      );
+    });
+
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+    const addr = mockServer.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+
+    try {
+      const provider: ModelProvider = {
+        id: "mock-r",
+        name: "MockRefract",
+        preset: "custom",
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        model: "mock-refract",
+        apiKey: "sk-test-refract",
+        temperature: 0.9,
+        enabled: true,
+      };
+
+      const distilled = await distillFragment(
+        provider,
+        "老小区业委会换届审计查出三枚假公章",
+      );
+      expect(distilled.strippedNouns).toEqual(["老小区", "业委会", "假公章"]);
+      expect(Object.keys(distilled.leakedTokens).length).toBe(0);
+
+      const seeds = await pulseSparks(store, provider, {
+        entryMode: "refract",
+        distilledTension: distilled.tensions[0]!,
+        count: 3,
+      });
+      // PHYSICAL ISOLATION PROOF: Call 2 never saw the literal nouns!
+      expect(capturedPulsePrompt).not.toContain("老小区");
+      expect(capturedPulsePrompt).not.toContain("业委会");
+      expect(capturedPulsePrompt).not.toContain("假公章");
+      expect(seeds.length).toBe(3);
+
+      const grown = await growSparkSeed(store, provider, seeds[0]!);
+      expect(grown.threeGates?.early).toContain("保住性命");
+      expect(grown.threeGates?.late).toContain("重立军制");
+      expect(grown.entryMode).toBe("refract");
     } finally {
       store.closeAll();
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));

@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   browserAuditSpark,
   browserBuildLaunchPack,
+  browserDistillFragment,
   browserGenerateAiSeeds,
   browserGenerateSparks,
+  browserGrowSeed,
   browserMixSparks,
+  browserPulseSparks,
   browserRepairSpark,
   browserTestProvider,
   getEffectiveBrowserKey,
@@ -17,6 +20,10 @@ import {
   api,
   type AppStatePayload,
   type BookDetail,
+  type DistillResult,
+  type DistilledTension,
+  type EntryMode,
+  type LivingSeed,
   type ModelRole,
   type ProviderPresetKey,
   type PublicModelProvider,
@@ -66,7 +73,16 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
 
-  // Spark lab state
+  // Spark / Refraction Studio state
+  const [entryMode, setEntryMode] = useState<EntryMode>("emotion");
+  const [entryText, setEntryText] = useState("");
+  const [useOrthogonalAxes, setUseOrthogonalAxes] = useState(false);
+  const [distillBusy, setDistillBusy] = useState(false);
+  const [distillResult, setDistillResult] = useState<DistillResult | null>(null);
+  const [selectedTensionId, setSelectedTensionId] = useState<string | null>(null);
+  const [livingSeeds, setLivingSeeds] = useState<LivingSeed[]>([]);
+  const [pulseBusy, setPulseBusy] = useState(false);
+  const [growingIds, setGrowingIds] = useState<Record<string, boolean>>({});
   const [seeds, setSeeds] = useState<SeedTriple>({
     role: "",
     rule: "",
@@ -75,7 +91,6 @@ export function App() {
   const [locked, setLocked] = useState<Partial<Record<keyof SeedTriple, boolean>>>({});
   const [moodHint, setMoodHint] = useState("");
   const [feedback, setFeedback] = useState("");
-  const [realSlice, setRealSlice] = useState("");
   const [sparks, setSparks] = useState<SparkCard[]>([]);
   const [auditingIds, setAuditingIds] = useState<Record<string, boolean>>({});
   const [repairingIds, setRepairingIds] = useState<Record<string, boolean>>({});
@@ -347,6 +362,154 @@ export function App() {
     }
   };
 
+  const activeEntryMeta = state?.entryModes?.[entryMode];
+
+  const handleDistill = async () => {
+    if (!hasReadyModel) {
+      showToast("请先去「多模型与品味」填入 API Key", "error");
+      setTab("settings");
+      return;
+    }
+    if (!entryText.trim()) {
+      showToast("请先在输入框里丢一句真实碎片（或点下方快捷示例）", "error");
+      return;
+    }
+    setDistillBusy(true);
+    try {
+      let res: DistillResult;
+      if (directMode && state) {
+        const primary =
+          configuredProviders.find((p) => p.id === state.models.roles.spark) ??
+          configuredProviders[0];
+        if (!primary) throw new Error("请先配置至少一家模型 API Key");
+        res = await browserDistillFragment(
+          primary,
+          getEffectiveBrowserKey(primary, browserKeys),
+          entryText,
+          tasteDraft || state.taste,
+        );
+      } else {
+        res = await api<DistillResult>("/api/sparks/distill", {
+          method: "POST",
+          body: JSON.stringify({ rawFragment: entryText }),
+        });
+      }
+      setDistillResult(res);
+      setSelectedTensionId(res.tensions[0]?.id ?? null);
+      showToast(
+        `已物理剥离 ${res.strippedNouns.length} 个原词，抽出了 ${res.tensions.length} 股行为张力！选一条即可二跳联想`,
+        "ok",
+      );
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setDistillBusy(false);
+    }
+  };
+
+  const handlePulse = async (overrideTension?: DistilledTension) => {
+    if (!hasReadyModel) {
+      showToast("请先去「多模型与品味」填入 API Key", "error");
+      setTab("settings");
+      return;
+    }
+    const chosenTension =
+      entryMode === "refract"
+        ? overrideTension ??
+          distillResult?.tensions.find((t) => t.id === selectedTensionId)
+        : undefined;
+    if (entryMode === "refract" && !chosenTension) {
+      showToast("请先点「① 去字面抽味道」，再选一条你想折射的张力", "error");
+      return;
+    }
+    setPulseBusy(true);
+    try {
+      let nextSeeds: LivingSeed[];
+      if (directMode && state) {
+        const primary =
+          configuredProviders.find((p) => p.id === state.models.roles.spark) ??
+          configuredProviders[0];
+        if (!primary) throw new Error("请先配置至少一家模型 API Key");
+        nextSeeds = await browserPulseSparks(
+          primary,
+          getEffectiveBrowserKey(primary, browserKeys),
+          {
+            entryMode,
+            ...(entryMode !== "refract" ? { inputText: entryText } : {}),
+            ...(chosenTension ? { distilledTension: chosenTension } : {}),
+            moodHint,
+            taste: tasteDraft || state.taste,
+          },
+        );
+      } else {
+        const res = await api<{ seeds: LivingSeed[] }>("/api/sparks/pulse", {
+          method: "POST",
+          body: JSON.stringify({
+            entryMode,
+            ...(entryMode !== "refract" ? { inputText: entryText } : {}),
+            ...(chosenTension ? { distilledTension: chosenTension } : {}),
+            moodHint,
+            useOrthogonalAxes,
+          }),
+        });
+        nextSeeds = res.seeds;
+      }
+      setLivingSeeds(nextSeeds);
+      showToast(
+        entryMode === "refract"
+          ? `二跳联想完成！原文词已彻底隔离，跳出 ${nextSeeds.length} 粒全新活籽`
+          : `已孵化 ${nextSeeds.length} 粒故事活籽，点顺眼的那粒「长成完整提案」`,
+        "ok",
+      );
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setPulseBusy(false);
+    }
+  };
+
+  const handleGrowSeed = async (seed: LivingSeed) => {
+    if (!hasReadyModel) {
+      showToast("请先去「多模型与品味」填入 API Key", "error");
+      return;
+    }
+    setGrowingIds((prev) => ({ ...prev, [seed.id]: true }));
+    try {
+      let card: SparkCard;
+      if (directMode && state) {
+        const primary =
+          configuredProviders.find((p) => p.id === state.models.roles.spark) ??
+          configuredProviders[0];
+        if (!primary) throw new Error("请先配置至少一家模型 API Key");
+        card = await browserGrowSeed(
+          primary,
+          getEffectiveBrowserKey(primary, browserKeys),
+          seed,
+          feedback,
+          tasteDraft || state.taste,
+        );
+        await api("/api/sparks/save", {
+          method: "POST",
+          body: JSON.stringify({ cards: [card] }),
+        }).catch(() => {});
+      } else {
+        const res = await api<{ card: SparkCard }>("/api/sparks/grow", {
+          method: "POST",
+          body: JSON.stringify({ seed, extraNote: feedback }),
+        });
+        card = res.card;
+      }
+      setSparks((prev) => [card, ...prev].slice(0, 60));
+      setCurrentRaceId(card.raceId);
+      setShowHistory(false);
+      showToast(`《${displayTitle(card.title)}》已长成完整提案（含三段门 50 章检验）`, "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setGrowingIds((prev) => ({ ...prev, [seed.id]: false }));
+    }
+  };
+
   // Spark actions
   const handleGenerateSparks = async (mode: "free" | "seeded") => {
     if (!hasReadyModel) {
@@ -377,7 +540,7 @@ export function App() {
           })),
           {
             seeds,
-            realSlice,
+            realSlice: entryText,
             recentCards: sparks,
             mode: effectiveMode,
             moodHint,
@@ -394,10 +557,11 @@ export function App() {
           method: "POST",
           body: JSON.stringify({
             seeds: effectiveMode === "seeded" ? seeds : { role: "", rule: "", emotion: "" },
-            realSlice,
+            realSlice: entryText,
             mode: effectiveMode,
             moodHint,
             feedback,
+            useOrthogonalAxes,
             blindRace: activeRaceCount >= 2,
           }),
         });
@@ -892,132 +1056,306 @@ export function App() {
       </header>
 
       <main className="page">
-        {/* ==================== TAB 1: SPARK LAB ==================== */}
+        {/* ==================== TAB 1: STORY REFRACTION STUDIO ==================== */}
         {tab === "spark" && (
           <>
             <div className="hero-intro">
-              <h1>脑子一片空白？直接盲摇，或者只丢一个模糊念头</h1>
+              <h1>好故事不是憋出来的怪脑洞，是长出来的活张力</h1>
               <p>
-                种子现在<strong>完全可选、可直接手改</strong>：推荐先点「自由盲摇 4 个跨题材脑洞」，不绑死任何词条，逼模型一次端出 4 本完全不同的故事。
+                选一道你此刻顺手的门：从<strong>情绪底盘</strong>、<strong>人物关系</strong>、<strong>碎片二跳联想</strong>或<strong>概念验货</strong>出发——先挑 1 粒有感觉的「活籽」，再让它长成经得起 50 章考验的提案。
               </p>
             </div>
 
             <section className="seed-panel">
-              <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-                <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
-                  可选参考种子（可全部留空；锁定后「AI 现造」与「本地词条」都会保留它）
-                </span>
-                <div className="control-row" style={{ gap: 6 }}>
-                  <button
-                    className="btn btn-sm"
-                    disabled={seedBusy}
-                    onClick={() => void handleAiSeeds()}
-                  >
-                    {seedBusy ? "生成中…" : "AI 现造新种子"}
-                  </button>
-                  <button
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => void rollSeedTriple()}
-                  >
-                    本地随机词条
-                  </button>
-                  {hasAnySeed && (
+              {/* 4 True Entry Doors */}
+              <div className="control-row" style={{ gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
+                {(["emotion", "character", "refract", "concept"] as const).map((key) => {
+                  const meta = state?.entryModes?.[key];
+                  return (
                     <button
-                      className="btn btn-sm btn-ghost"
+                      key={key}
+                      className={`btn btn-sm ${entryMode === key ? "btn-primary" : ""}`}
                       onClick={() => {
-                        setSeeds({ role: "", rule: "", emotion: "" });
-                        setLocked({});
+                        setEntryMode(key);
+                        setEntryText("");
+                        setDistillResult(null);
+                        setSelectedTensionId(null);
                       }}
                     >
-                      清空种子
+                      {meta?.label ?? key}
                     </button>
-                  )}
+                  );
+                })}
+                <span style={{ fontSize: 12.5, color: "var(--ink-soft)", marginLeft: 4 }}>
+                  {activeEntryMeta?.tagline}
+                </span>
+              </div>
+
+              <textarea
+                className="textarea"
+                style={{ width: "100%", minHeight: 74, fontSize: 14, lineHeight: 1.6, marginBottom: 10 }}
+                placeholder={activeEntryMeta?.placeholder ?? "输入你的起点…"}
+                value={entryText}
+                onChange={(e) => setEntryText(e.target.value)}
+              />
+
+              {/* Starter chips */}
+              {activeEntryMeta?.starterChips && activeEntryMeta.starterChips.length > 0 && (
+                <div className="control-row" style={{ gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>试试点一条：</span>
+                  {activeEntryMeta.starterChips.map((chip) => (
+                    <button
+                      key={chip}
+                      className="btn btn-sm btn-ghost"
+                      style={{ fontSize: 12, padding: "4px 9px" }}
+                      onClick={() => setEntryText(chip)}
+                    >
+                      {chip}
+                    </button>
+                  ))}
                 </div>
-              </div>
+              )}
 
-              <div className="seed-grid">
-                {(
-                  [
-                    ["role", "① 处境 / 身份（可选）", "留空 = 不限制主角身份"],
-                    ["rule", "② 异变 / 规则（可选）", "留空 = 由 AI 自由设计卖点"],
-                    ["emotion", "③ 情绪 / 爽感（可选）", "留空 = 自由发挥节奏与氛围"],
-                  ] as const
-                ).map(([key, label, placeholder]) => (
-                  <div key={key} className={`seed-card ${locked[key] ? "locked" : ""}`}>
-                    <div className="seed-label-row">
-                      <span>{label}</span>
-                      <button
-                        className="btn btn-sm btn-ghost"
-                        onClick={() => setLocked((prev) => ({ ...prev, [key]: !prev[key] }))}
+              {/* Step 1 output ONLY for Refract Mode: physically stripped nouns + clickable tensions */}
+              {entryMode === "refract" && distillResult && (
+                <div
+                  style={{
+                    marginBottom: 12,
+                    padding: "12px 14px",
+                    borderRadius: 12,
+                    background: "var(--surface-muted)",
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 8 }}>
+                    <strong>已物理剥离原词</strong>（下一步联想<strong>看不到</strong>这些词，也不再看到原文）：{" "}
+                    {distillResult.strippedNouns.map((n) => (
+                      <span
+                        key={n}
+                        className="badge"
+                        style={{ marginRight: 5, textDecoration: "line-through", opacity: 0.7 }}
                       >
-                        {locked[key] ? "已锁定" : "锁定"}
-                      </button>
-                    </div>
-                    <textarea
-                      className="textarea"
-                      style={{
-                        width: "100%",
-                        minHeight: 54,
-                        fontSize: 13.5,
-                        lineHeight: 1.5,
-                        border: "none",
-                        background: "transparent",
-                        padding: 0,
-                        resize: "vertical",
-                      }}
-                      placeholder={placeholder}
-                      value={seeds[key]}
-                      onChange={(e) =>
-                        setSeeds((prev) => ({ ...prev, [key]: e.target.value }))
-                      }
-                    />
+                        {n}
+                      </span>
+                    ))}
                   </div>
-                ))}
-              </div>
+                  <div className="spark-grid" style={{ gap: 8 }}>
+                    {distillResult.tensions.map((t) => {
+                      const active = selectedTensionId === t.id;
+                      const leaks = distillResult.leakedTokens[t.id] ?? [];
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setSelectedTensionId(t.id)}
+                          style={{
+                            textAlign: "left",
+                            padding: "10px 12px",
+                            borderRadius: 10,
+                            border: active ? "2px solid var(--accent)" : "1px solid var(--border)",
+                            background: active ? "var(--surface)" : "transparent",
+                            cursor: "pointer",
+                            font: "inherit",
+                            color: "inherit",
+                          }}
+                        >
+                          <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 4 }}>
+                            {active ? "✓ " : ""}{t.label}
+                            {leaks.length > 0 && (
+                              <span className="badge amber" style={{ marginLeft: 6 }}>
+                                残留词：{leaks.join("/")}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 12.5, lineHeight: 1.5, color: "var(--ink-soft)" }}>
+                            {t.essence}
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--ink-faint)", marginTop: 4 }}>
+                            赌注：{t.humanStake}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-              <div className="control-row" style={{ marginBottom: 10 }}>
+              <div className="control-row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <input
                   className="input grow"
-                  placeholder="可选·真实世界碎片（外源真种子）：丢一条离谱新闻、冷门行规、吵架现场或你刷到的真事，上限拉高一档"
-                  value={realSlice}
-                  onChange={(e) => setRealSlice(e.target.value)}
-                />
-              </div>
-
-              <div className="control-row">
-                <input
-                  className="input grow"
-                  placeholder="可选：一句口味提示（如：偏悬疑惊悚、想要现代都市强代入）"
+                  placeholder="可选：一句口味偏好（如：别写太苦大仇深、偏干脆爽快）"
                   value={moodHint}
                   onChange={(e) => setMoodHint(e.target.value)}
                 />
-                <input
-                  className="input grow"
-                  placeholder="可选：上轮修改意见（也会传给「按挑刺修这张」）"
-                  value={feedback}
-                  onChange={(e) => setFeedback(e.target.value)}
-                />
-                <button
-                  className="btn btn-primary"
-                  disabled={sparkBusy}
-                  onClick={() => void handleGenerateSparks("free")}
-                >
-                  {sparkBusy
-                    ? "两步构思中（发散→扩写）…"
-                    : activeRaceCount >= 2
-                      ? `正交盲选赛马（${activeRaceCount} 家并行）`
-                      : "两步盲摇 4 个正交脑洞"}
-                </button>
-                <button
-                  className="btn"
-                  disabled={sparkBusy || !hasAnySeed}
-                  title={hasAnySeed ? "参考上方填好的种子生成 4 张正交火花卡" : "先填入或生成至少一条种子再使用"}
-                  onClick={() => void handleGenerateSparks("seeded")}
-                >
-                  按当前种子撞火花
-                </button>
+                {entryMode === "refract" ? (
+                  <>
+                    <button
+                      className="btn"
+                      disabled={distillBusy}
+                      onClick={() => void handleDistill()}
+                    >
+                      {distillBusy ? "正在抽味道…" : distillResult ? "重抽味道" : "① 去字面抽味道"}
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      disabled={pulseBusy || !selectedTensionId}
+                      onClick={() => void handlePulse()}
+                    >
+                      {pulseBusy ? "正在跳进新世界…" : "② 跳进全新世界（6 粒活籽）"}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="btn btn-primary"
+                    disabled={pulseBusy}
+                    onClick={() => void handlePulse()}
+                  >
+                    {pulseBusy ? "正在孵化 6 粒活籽…" : "先发散 6 粒活籽（快）"}
+                  </button>
+                )}
               </div>
+
+              <details style={{ marginTop: 12 }}>
+                <summary style={{ fontSize: 12.5, color: "var(--ink-faint)", cursor: "pointer" }}>
+                  高级选项：一步直出 4 张完整提案 / 开启防撞车正交坐标 / 手动三格种子
+                </summary>
+                <div style={{ marginTop: 10 }}>
+                  <div className="control-row" style={{ marginBottom: 10, justifyContent: "space-between", flexWrap: "wrap" }}>
+                    <label style={{ fontSize: 12.5, display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={useOrthogonalAxes}
+                        onChange={(e) => setUseOrthogonalAxes(e.target.checked)}
+                      />
+                      启用正交防撞坐标（默认关闭，不给灵感戴镣铐；批量盲摇怕撞车时再开）
+                    </label>
+                    <div className="control-row" style={{ gap: 6 }}>
+                      <button
+                        className="btn btn-sm"
+                        disabled={seedBusy}
+                        onClick={() => void handleAiSeeds()}
+                      >
+                        {seedBusy ? "生成中…" : "AI 现造三格种子"}
+                      </button>
+                      <button className="btn btn-sm btn-ghost" onClick={() => void rollSeedTriple()}>
+                        本地随机词条
+                      </button>
+                      {hasAnySeed && (
+                        <button
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => {
+                            setSeeds({ role: "", rule: "", emotion: "" });
+                            setLocked({});
+                          }}
+                        >
+                          清空
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="seed-grid">
+                    {(
+                      [
+                        ["role", "处境（可选）", "留空 = 不限"],
+                        ["rule", "异变/规则（可选）", "留空 = 不限"],
+                        ["emotion", "情绪（可选）", "留空 = 不限"],
+                      ] as const
+                    ).map(([key, label, placeholder]) => (
+                      <div key={key} className={`seed-card ${locked[key] ? "locked" : ""}`}>
+                        <div className="seed-label-row">
+                          <span>{label}</span>
+                          <button
+                            className="btn btn-sm btn-ghost"
+                            onClick={() => setLocked((prev) => ({ ...prev, [key]: !prev[key] }))}
+                          >
+                            {locked[key] ? "已锁" : "锁"}
+                          </button>
+                        </div>
+                        <input
+                          className="input"
+                          style={{ width: "100%", border: "none", background: "transparent", padding: 0 }}
+                          placeholder={placeholder}
+                          value={seeds[key]}
+                          onChange={(e) => setSeeds((prev) => ({ ...prev, [key]: e.target.value }))}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="control-row" style={{ marginTop: 10 }}>
+                    <input
+                      className="input grow"
+                      placeholder="微调/吐槽意见（同时传给「长成完整提案」与「按挑刺修这张」）"
+                      value={feedback}
+                      onChange={(e) => setFeedback(e.target.value)}
+                    />
+                    <button
+                      className="btn"
+                      disabled={sparkBusy}
+                      onClick={() => void handleGenerateSparks(hasAnySeed ? "seeded" : "free")}
+                    >
+                      {sparkBusy
+                        ? "直出中…"
+                        : activeRaceCount >= 2
+                          ? `盲选赛马直出（${activeRaceCount} 家）`
+                          : "一步直出 4 张完整提案"}
+                    </button>
+                  </div>
+                </div>
+              </details>
             </section>
+
+            {/* Fast Living Seeds Zone (Step 2 output) */}
+            {livingSeeds.length > 0 && (
+              <section style={{ marginBottom: 22 }}>
+                <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                  <strong style={{ fontSize: 14 }}>
+                    活籽孵化区（{livingSeeds.length} 粒 · 挑你真正心动的，点「长成完整提案」）
+                  </strong>
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => setLivingSeeds([])}
+                  >
+                    收起活籽
+                  </button>
+                </div>
+                <div className="spark-grid">
+                  {livingSeeds.map((seed) => {
+                    const isGrowing = Boolean(growingIds[seed.id]);
+                    return (
+                      <article key={seed.id} className="spark-card" style={{ padding: 16 }}>
+                        <div className="control-row" style={{ gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
+                          <span className="badge accent">{state?.entryModes?.[seed.entryMode]?.label ?? seed.entryMode}</span>
+                          {seed.arenaHint && <span className="badge sage">{seed.arenaHint}</span>}
+                          {seed.tags.map((t) => (
+                            <span key={t} className="badge">{t}</span>
+                          ))}
+                        </div>
+                        <h3 style={{ margin: "4px 0 6px", fontSize: 17 }}>《{displayTitle(seed.title)}》</h3>
+                        <p style={{ margin: "0 0 8px", fontSize: 14, lineHeight: 1.55 }}>{seed.oneLiner}</p>
+                        <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 8 }}>
+                          <strong>活在哪：</strong>{seed.aliveFactor}
+                        </div>
+                        {seed.threeDoors.length > 0 && (
+                          <div style={{ fontSize: 12, color: "var(--ink-faint)", lineHeight: 1.55, marginBottom: 10 }}>
+                            <strong>能打开的三扇门：</strong>
+                            {seed.threeDoors.join(" → ")}
+                          </div>
+                        )}
+                        <div className="control-row" style={{ justifyContent: "flex-end" }}>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            disabled={isGrowing}
+                            onClick={() => void handleGrowSeed(seed)}
+                          >
+                            {isGrowing ? "正在扩写提案…" : "就看中这粒 → 长成完整提案"}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {mixSelection.length > 0 && (
               <div className="mix-bar">
@@ -1030,7 +1368,7 @@ export function App() {
                     <input
                       className="input"
                       style={{ minWidth: 220 }}
-                      placeholder="混搭方向（如：用A的危机+B的性格，别用黑话）"
+                      placeholder="混搭方向（如：用A的危机+B的性格）"
                       value={mixNote}
                       onChange={(e) => setMixNote(e.target.value)}
                     />
@@ -1049,13 +1387,13 @@ export function App() {
               </div>
             )}
 
-            {sparks.length === 0 ? (
+            {sparks.length === 0 && livingSeeds.length === 0 ? (
               <div className="empty-state">
-                <p style={{ fontSize: 16, marginBottom: 8 }}>还没有生成的火花卡</p>
+                <p style={{ fontSize: 16, marginBottom: 8 }}>还没有孵化出故事活籽或提案</p>
                 <p style={{ fontSize: 13, marginBottom: 16 }}>
                   {hasReadyModel
-                    ? "直接点上方「自由盲摇 4 个跨题材脑洞」即可开摇，不用填任何种子。"
-                    : "先花 30 秒在「多模型与品味」里填入模型 API Key，就可以开摇。"}
+                    ? "选上面任意一道门（推荐先点示例词），点「先发散 6 粒活籽（快）」就可以开始！"
+                    : "先花 30 秒在「多模型与品味」里填入模型 API Key，就可以开始。"}
                 </p>
                 {!hasReadyModel && (
                   <button className="btn btn-primary" onClick={() => setTab("settings")}>
@@ -1063,7 +1401,7 @@ export function App() {
                   </button>
                 )}
               </div>
-            ) : (
+            ) : sparks.length === 0 ? null : (
               <>
                 <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
                   <div className="control-row" style={{ gap: 8 }}>
@@ -1155,6 +1493,12 @@ export function App() {
                           <div><strong>核心代价：</strong>{card.costAndLimit}</div>
                           {card.longArcEngine && (
                             <div><strong>长线升级线：</strong>{card.longArcEngine}</div>
+                          )}
+                          {card.threeGates && (
+                            <div>
+                              <strong>三段门检验：</strong>
+                              初期「{card.threeGates.early}」→ 中期「{card.threeGates.mid}」→ 后期「{card.threeGates.late}」
+                            </div>
                           )}
                           <div><strong>50 章风险：</strong>{card.ch50DeathTrap}</div>
                         </div>
