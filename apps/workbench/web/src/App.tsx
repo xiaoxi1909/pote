@@ -1453,7 +1453,7 @@ export function App() {
                           {w.spark}
                         </div>
                         <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>
-                          碰撞：{w.anchor} × {w.twist}
+                          母题：{w.anchor} ｜ 切口：{w.twist}
                         </div>
                         <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>
                           责编短评：{w.verdict}

@@ -810,13 +810,17 @@ describe("@novelos/core multi-model config & spark seeds", () => {
   });
 
   it("generates unique orthogonal wild spark collisions and splits fresh vs killed via cold critic", async () => {
-    const first = rollWildCollisions(["都市脑洞", "玄幻脑洞"], 12);
+    const first = rollWildCollisions(["都市脑洞", "玄幻脑洞", "仙侠修真"], 12);
     expect(first).toHaveLength(12);
-    const anchors1 = first.map((c) => c.anchor);
-    expect(new Set(anchors1).size).toBe(12);
-    expect(first.every((c) => c.genre === "都市脑洞" || c.genre === "玄幻脑洞")).toBe(true);
+    const xuanhuanMotifs = new Set(first.filter((c) => c.genre === "玄幻脑洞").map((c) => c.anchor));
+    const xianxiaMotifs = new Set(first.filter((c) => c.genre === "仙侠修真").map((c) => c.anchor));
+    expect(xuanhuanMotifs.size).toBe(4);
+    expect(xianxiaMotifs.size).toBe(4);
+    for (const m of xuanhuanMotifs) expect(xianxiaMotifs.has(m)).toBe(false);
+    expect(new Set(first.map((c) => `${c.genre}::${c.anchor}`)).size).toBe(12);
 
-    const second = rollWildCollisions(["都市脑洞", "玄幻脑洞"], 12, anchors1);
+    const anchors1 = first.map((c) => c.anchor);
+    const second = rollWildCollisions(["都市脑洞", "玄幻脑洞", "仙侠修真"], 12, anchors1);
     const overlap = second.filter((c) => anchors1.includes(c.anchor));
     expect(overlap.length).toBe(0);
 

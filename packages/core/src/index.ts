@@ -146,10 +146,12 @@ export type {
 } from "./refract.js";
 
 export {
+  GENRE_SPARK_ENGINES,
   generateWildSparks,
   rollWildCollisions,
 } from "./wildsparks.js";
 export type {
+  GenreSparkEngine,
   WildCollision,
   WildSpark,
   WildSparkResult,
