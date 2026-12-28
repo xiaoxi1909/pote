@@ -210,12 +210,12 @@ const PULSE_SYSTEM = `你是擅长捕捉“让人心头一动”的故事孵化�
 长篇网文不需要强行怪脑洞——经典的稳健欲望底盘加一个鲜活切口，往往比奇葩规则更耐写。`;
 
 export const REFRACT_LENSES = [
-  "掀桌者视角：所有人都默契装傻，只有主角算准时机第一个把窗户纸捅破并通吃收益",
-  "背锅者反杀：黑锅和假账已经死死挂在主角名下，他被迫借力打力把设局人拖下水",
-  "局外渔翁：主角自己不沾这笔糊涂账，专门靠倒卖双方不敢开口的沉默与把柄发家",
-  "弄假成真：众人嘴上随便编出来搪塞的借口，竟然意外在现实里真的应验、招来真祸或真宝",
-  "温柔共谋：这层沉默不是单纯互害，而是有人宁可自己背债也要替另一个重要的人挡刀护短",
-  "掀开制度底牌：往下深挖才发现，这根本不是某个人的贪心，而是整套大规矩离开这笔假账就转不动",
+  "反向金手指：别人都躲着的毛病、废词条或倒霉限制，落到主角手里刚好能卡出逆天爽点",
+  "迪化/误会滚大：主角本来只想图省事或糊弄过关，周围人却脑补成惊天大局，一路把他抬上神坛",
+  "弄假成真/概念具现：一句随口吹出的牛、胡编的名头或荒唐规矩，竟然真在世界里长出了实体和后果",
+  "降维土办法：整个圈子的强者都按高深套路卷到头破血流，主角拿一个离谱又实用的笨招当场掀翻全场",
+  "奇葩共生/冤家搭档：两个三观彻底对着干的家伙被迫绑在同一件事上，越互坑越发大财",
+  "黑马掀桌/明牌爽赢：不搞闷头忍气吞声，抓住核心反差当场立规矩、收租金、把最大块蛋糕直接切走",
 ] as const;
 
 export interface SparkGenreOption {
@@ -290,6 +290,8 @@ export interface PulseInput {
   genre?: string;
   moodHint?: string;
   useOrthogonalAxes?: boolean;
+  /** When true, do NOT inject taste.md so old test books cannot contaminate fresh brainstorming */
+  skipTaste?: boolean;
   count?: number;
 }
 
@@ -303,7 +305,7 @@ export async function pulseSparks(
   }
 
   const count = input.count ?? 6;
-  const taste = store.readTaste().slice(0, 1800);
+  const taste = input.skipTaste ? "" : store.readTaste().slice(0, 1800);
   const history = store.readJsonFile<SparkCard[]>(store.sparksPath, []);
   const axesList = input.useOrthogonalAxes
     ? assignSparkAxes(count, history)
@@ -326,7 +328,9 @@ export async function pulseSparks(
       `【二跳折射模式 — 不只换世界皮肤，连「主角站位与因果骨架」都必须彻底变形！】`,
       `- 待折射的张力味道：${t.essence}`,
       `- 背后的利益/面子/生死赌注：${t.humanStake}`,
-      `\n请严格按下方 ${count} 种截然不同的「变形镜头」，各自投射到不同的世界、时代或行业里（第 1–${count} 粒的开头句式、冲突因果和主角破局动作须完全各异，一眼就能看出是 ${count} 种不同的故事骨架）：`,
+      input.genre?.trim()
+        ? `\n请严格按下方 ${count} 种截然不同的「爽感变形镜头」，全部投射在【${input.genre.trim()}】范围内（绝对不要跑到未选中的题材如仙侠/写实职场里！6 粒活籽必须各有各的玩法、场景和金手指/爽点引擎）：`
+        : `\n请严格按下方 ${count} 种截然不同的「变形镜头」，各自投射到不同的世界、时代或行业里（第 1–${count} 粒的开头句式、冲突因果和主角破局动作须完全各异，一眼就能看出是 ${count} 种不同的故事骨架）：`,
       lensLines,
     ].join("\n");
   } else if (input.entryMode === "emotion") {

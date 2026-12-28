@@ -919,6 +919,7 @@ export async function browserPulseSparks(
     distilledTension?: DistilledTension;
     genre?: string;
     moodHint?: string;
+    skipTaste?: boolean;
     taste: string;
     count?: number;
   },
@@ -929,16 +930,20 @@ export async function browserPulseSparks(
   if (input.entryMode === "refract" && input.distilledTension) {
     const t = input.distilledTension;
     const lenses = [
-      "掀桌者视角：所有人都默契装傻，只有主角算准时机第一个捅破窗户纸通吃收益",
-      "背锅者反杀：黑锅已经挂在主角名下，被迫借力打力把设局人拖下水",
-      "局外渔翁：主角不沾这笔糊涂账，专卖双方不敢开口的沉默与把柄",
-      "弄假成真：众人编出来搪塞的借口竟在现实里真的应验",
-      "温柔共谋：有人宁可自己背债也要替重要的人挡刀护短",
-      "掀开制度底牌：整套大规矩离开这笔假账就转不动",
+      "反向金手指：别人都躲着的毛病、废词条或倒霉限制，落到主角手里刚好卡出逆天爽点",
+      "迪化/误会滚大：主角只想图省事或糊弄过关，周围人却脑补成惊天大局，一路把他抬上神坛",
+      "弄假成真/概念具现：一句随口吹出的牛、胡编的名头或荒唐规矩，竟然真在世界里长出了实体和后果",
+      "降维土办法：整个圈子的强者都按高深套路卷到头破血流，主角拿一个离谱又实用的笨招当场掀翻全场",
+      "奇葩共生/冤家搭档：两个三观彻底对着干的家伙被迫绑在同一件事上，越互坑越发大财",
+      "黑马掀桌/明牌爽赢：不搞闷头忍气吞声，抓住核心反差当场立规矩、收租金、把最大块蛋糕直接切走",
     ];
     const lensLines = Array.from({ length: count }, (_, i) => `  [${i + 1}] ${lenses[i % lenses.length]}`).join("\n");
     sourceNote = `二跳蒸馏：${t.label}`;
-    instruction = `【二跳折射模式 — 原文名词已物理剥离，且世界与骨架必须同时变形】\n- 核心行为张力：${t.essence}\n- 赌注：${t.humanStake}\n请按以下 ${count} 种不同变形镜头投射到不同世界，每粒用不同的句式、冲突因果与破局动作展开：\n${lensLines}`;
+    instruction = `【二跳折射模式 — 原文名词已物理剥离】\n- 核心行为张力：${t.essence}\n- 赌注：${t.humanStake}\n${
+      input.genre?.trim()
+        ? `请按以下 ${count} 种截然不同的爽感变形镜头，全部严格投射在【${input.genre.trim()}】范围内（绝对不要跑偏到未选中的题材如仙侠或写实职场！）：`
+        : `请按以下 ${count} 种不同变形镜头投射到不同世界，每粒用不同的句式、冲突因果与破局动作展开：`
+    }\n${lensLines}`;
   } else {
     const labelMap: Record<EntryMode, string> = {
       emotion: "情绪底盘",
@@ -952,11 +957,15 @@ export async function browserPulseSparks(
   const genreLine = input.genre?.trim()
     ? `【硬性题材锁定】全部 ${count} 粒活籽都必须严格属于：${input.genre.trim()}（重点突出脑洞、有趣、反常识/规则错位与强爽感，绝不要跑偏到枯燥写实职场/家庭琐事！）\n`
     : "";
+  const tasteLine =
+    !input.skipTaste && input.taste.trim()
+      ? `\n【品味记忆】\n${input.taste.slice(0, 1500)}`
+      : "";
   const res = await browserStructured(
     provider,
     apiKey,
     "你是擅长捕捉让人心头一动的故事孵化器。只给简短鲜活的 6 粒故事活籽，用大白话讲人话，标题不加《》。",
-    `${genreLine}${instruction}\n${input.moodHint ? `口味偏好：${input.moodHint}` : ""}\n【品味记忆】\n${input.taste.slice(0, 1500)}\n返回 JSON：{"seeds":[{"title":"不带《》","oneLiner":"一句话","aliveFactor":"活在哪","arenaHint":"题材短词","threeDoors":["初期","中期","后期"],"tags":["标签"]}]}`,
+    `${genreLine}${instruction}\n${input.moodHint ? `口味偏好：${input.moodHint}` : ""}${tasteLine}\n返回 JSON：{"seeds":[{"title":"不带《》","oneLiner":"一句话","aliveFactor":"活在哪","arenaHint":"题材短词","threeDoors":["初期","中期","后期"],"tags":["标签"]}]}`,
     (raw) => {
       const o = raw as { seeds?: Array<Record<string, unknown>> };
       if (!Array.isArray(o?.seeds) || o.seeds.length === 0) throw new Error("活籽结果为空");

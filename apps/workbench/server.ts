@@ -309,11 +309,12 @@ async function handleApi(
       entryMode: EntryMode;
       inputText?: string;
       distilledTension?: DistilledTension;
-      genre?: string;
-      moodHint?: string;
-      useOrthogonalAxes?: boolean;
-      count?: number;
-    }>(req);
+    genre?: string;
+    moodHint?: string;
+    useOrthogonalAxes?: boolean;
+    skipTaste?: boolean;
+    count?: number;
+  }>(req);
     const models = loadModelsConfig(store);
     const provider = getProviderForRole(models, "spark");
     if (!provider || !isProviderConfigured(provider)) {
@@ -329,6 +330,7 @@ async function handleApi(
       ...(body.useOrthogonalAxes !== undefined
         ? { useOrthogonalAxes: body.useOrthogonalAxes }
         : {}),
+      ...(body.skipTaste !== undefined ? { skipTaste: body.skipTaste } : {}),
       ...(body.count ? { count: body.count } : {}),
     });
     sendJson(res, 200, { seeds });

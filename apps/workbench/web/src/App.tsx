@@ -136,6 +136,7 @@ export function App() {
     }
   };
   const selectedGenreStr = selectedGenres.join("、");
+  const [skipTaste, setSkipTaste] = useState(true);
   const [moodHint, setMoodHint] = useState("");
   const [feedback, setFeedback] = useState("");
   const [sparks, setSparks] = useState<SparkCard[]>([]);
@@ -569,6 +570,7 @@ export function App() {
             ...(chosenTension ? { distilledTension: chosenTension } : {}),
             ...(selectedGenreStr ? { genre: selectedGenreStr } : {}),
             moodHint,
+            skipTaste,
             taste: tasteDraft || state.taste,
           },
         );
@@ -581,6 +583,7 @@ export function App() {
             ...(chosenTension ? { distilledTension: chosenTension } : {}),
             ...(selectedGenreStr ? { genre: selectedGenreStr } : {}),
             moodHint,
+            skipTaste,
             useOrthogonalAxes,
           }),
         });
@@ -1416,6 +1419,26 @@ export function App() {
                 <span style={{ fontSize: 11.5, color: "var(--ink-faint)", marginLeft: 4 }}>
                   {selectedGenres.length > 0 ? `已锁定：${selectedGenres.join(" / ")}（可多选）` : "自由跨题材"}
                 </span>
+                <label
+                  style={{
+                    fontSize: 12,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    marginLeft: "auto",
+                    cursor: "pointer",
+                    color: skipTaste ? "var(--accent)" : "var(--ink-faint)",
+                    fontWeight: skipTaste ? 600 : 400,
+                  }}
+                  title="默认开启，防止以前试写过的旧书（如《沉默经纪人》）把 taste.md 里的旧套路带进新一轮灵感"
+                >
+                  <input
+                    type="checkbox"
+                    checked={skipTaste}
+                    onChange={(e) => setSkipTaste(e.target.checked)}
+                  />
+                  纯净重摇（不带旧书 taste.md）
+                </label>
               </div>
 
               <div className="control-row" style={{ gap: 8, flexWrap: "wrap" }}>

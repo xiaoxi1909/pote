@@ -508,9 +508,11 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(capturedPulsePrompt).not.toContain("老小区");
       expect(capturedPulsePrompt).not.toContain("业委会");
       expect(capturedPulsePrompt).not.toContain("假公章");
-      expect(capturedPulsePrompt).toContain("掀桌者视角");
-      expect(capturedPulsePrompt).toContain("背锅者反杀");
-      expect(capturedPulsePrompt).toContain("局外渔翁");
+      expect(capturedPulsePrompt).toContain("反向金手指");
+      expect(capturedPulsePrompt).toContain("迪化/误会滚大");
+      expect(capturedPulsePrompt).toContain("弄假成真/概念具现");
+      expect(capturedPulsePrompt).not.toContain("沉默");
+      expect(capturedPulsePrompt).not.toContain("假账");
       expect(seeds.length).toBe(3);
 
       const grown = await growSparkSeed(store, provider, seeds[0]!);
