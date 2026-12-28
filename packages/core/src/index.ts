@@ -122,6 +122,7 @@ export {
   GrownSparkSchema,
   LivingSeedBatchSchema,
   LivingSeedItemSchema,
+  REFRACT_LENSES,
   ThreeGatesSchema,
   distillFragment,
   findNounLeaks,

@@ -804,8 +804,17 @@ export async function browserPulseSparks(
   let sourceNote = "";
   if (input.entryMode === "refract" && input.distilledTension) {
     const t = input.distilledTension;
+    const lenses = [
+      "掀桌者视角：所有人都默契装傻，只有主角算准时机第一个捅破窗户纸通吃收益",
+      "背锅者反杀：黑锅已经挂在主角名下，被迫借力打力把设局人拖下水",
+      "局外渔翁：主角不沾这笔糊涂账，专卖双方不敢开口的沉默与把柄",
+      "弄假成真：众人编出来搪塞的借口竟在现实里真的应验",
+      "温柔共谋：有人宁可自己背债也要替重要的人挡刀护短",
+      "掀开制度底牌：整套大规矩离开这笔假账就转不动",
+    ];
+    const lensLines = Array.from({ length: count }, (_, i) => `  [${i + 1}] ${lenses[i % lenses.length]}`).join("\n");
     sourceNote = `二跳蒸馏：${t.label}`;
-    instruction = `【二跳折射模式 — 原文名词已物理剥离】\n- 核心行为张力：${t.essence}\n- 赌注：${t.humanStake}\n请自由投射到 ${count} 个完全不同的陌生世界！`;
+    instruction = `【二跳折射模式 — 原文名词已物理剥离，且世界与骨架必须同时变形】\n- 核心行为张力：${t.essence}\n- 赌注：${t.humanStake}\n请按以下 ${count} 种不同变形镜头投射到不同世界，每粒用不同的句式、冲突因果与破局动作展开：\n${lensLines}`;
   } else {
     const labelMap: Record<EntryMode, string> = {
       emotion: "情绪底盘",

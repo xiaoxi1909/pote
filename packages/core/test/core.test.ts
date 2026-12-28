@@ -488,10 +488,14 @@ describe("@novelos/core multi-model config & spark seeds", () => {
         distilledTension: distilled.tensions[0]!,
         count: 3,
       });
-      // PHYSICAL ISOLATION PROOF: Call 2 never saw the literal nouns!
+      // PHYSICAL ISOLATION + SKELETON DEFORMATION PROOF:
+      // Call 2 never saw the literal nouns AND got distinct causal/stance lenses!
       expect(capturedPulsePrompt).not.toContain("老小区");
       expect(capturedPulsePrompt).not.toContain("业委会");
       expect(capturedPulsePrompt).not.toContain("假公章");
+      expect(capturedPulsePrompt).toContain("掀桌者视角");
+      expect(capturedPulsePrompt).toContain("背锅者反杀");
+      expect(capturedPulsePrompt).toContain("局外渔翁");
       expect(seeds.length).toBe(3);
 
       const grown = await growSparkSeed(store, provider, seeds[0]!);

@@ -209,6 +209,15 @@ const PULSE_SYSTEM = `你是擅长捕捉“让人心头一动”的故事孵化�
 
 长篇网文不需要强行怪脑洞——经典的稳健欲望底盘加一个鲜活切口，往往比奇葩规则更耐写。`;
 
+export const REFRACT_LENSES = [
+  "掀桌者视角：所有人都默契装傻，只有主角算准时机第一个把窗户纸捅破并通吃收益",
+  "背锅者反杀：黑锅和假账已经死死挂在主角名下，他被迫借力打力把设局人拖下水",
+  "局外渔翁：主角自己不沾这笔糊涂账，专门靠倒卖双方不敢开口的沉默与把柄发家",
+  "弄假成真：众人嘴上随便编出来搪塞的借口，竟然意外在现实里真的应验、招来真祸或真宝",
+  "温柔共谋：这层沉默不是单纯互害，而是有人宁可自己背债也要替另一个重要的人挡刀护短",
+  "掀开制度底牌：往下深挖才发现，这根本不是某个人的贪心，而是整套大规矩离开这笔假账就转不动",
+] as const;
+
 export interface PulseInput {
   entryMode: EntryMode;
   inputText?: string;
@@ -240,14 +249,20 @@ export async function pulseSparks(
 
   if (input.entryMode === "refract" && input.distilledTension) {
     // CRITICAL ARCHITECTURAL GUARANTEE:
-    // The raw original fragment is NOT interpolated here — Call 2 literally cannot copy its nouns!
+    // 1. The raw original fragment is NOT interpolated here — Call 2 literally cannot copy its nouns!
+    // 2. Each seed gets a DISTINCT causal/stance lens (`REFRACT_LENSES`) so it transforms BOTH world AND skeleton!
     const t = input.distilledTension;
+    const lensLines = Array.from({ length: count }, (_, i) => {
+      const lens = REFRACT_LENSES[i % REFRACT_LENSES.length]!;
+      return `  [${i + 1}] ${lens}`;
+    }).join("\n");
     sourceNote = `二跳蒸馏：${t.label}`;
     entryInstruction = [
-      `【二跳折射模式 — 把下面这股“无名张力味道”自由投射到 ${count} 个完全不同的陌生世界里】`,
-      `- 核心行为张力：${t.essence}`,
-      `- 利益/面子/生死赌注：${t.humanStake}`,
-      `请分别投射到不同体裁、不同时代或不同尺度的世界（如古代江湖、仙门秩序、都市商战、近未来、边境军镇、乡镇人情等），让同一股味道长出完全意想不到的 ${count} 个故事！`,
+      `【二跳折射模式 — 不只换世界皮肤，连「主角站位与因果骨架」都必须彻底变形！】`,
+      `- 待折射的张力味道：${t.essence}`,
+      `- 背后的利益/面子/生死赌注：${t.humanStake}`,
+      `\n请严格按下方 ${count} 种截然不同的「变形镜头」，各自投射到不同的世界、时代或行业里（第 1–${count} 粒的开头句式、冲突因果和主角破局动作须完全各异，一眼就能看出是 ${count} 种不同的故事骨架）：`,
+      lensLines,
     ].join("\n");
   } else if (input.entryMode === "emotion") {
     const raw = input.inputText?.trim() || "稳扎稳打又爽快翻盘、让读者一口气追到底的长篇网文";
