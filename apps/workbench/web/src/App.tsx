@@ -145,6 +145,8 @@ export function App() {
       genre: string;
       hookLabel: string;
       spark: string;
+      firstAction: string;
+      tone: string;
       anchor: string;
       twist: string;
       freshnessScore: number;
@@ -156,6 +158,8 @@ export function App() {
       genre: string;
       hookLabel: string;
       spark: string;
+      firstAction: string;
+      tone: string;
       anchor: string;
       twist: string;
       freshnessScore: number;
@@ -617,8 +621,8 @@ export function App() {
       aliveFactor: w.verdict,
       arenaHint: w.genre,
       threeDoors: [
-        "初期：围绕这一个不对劲的瞬间炸开第一幕喜剧/悬疑/爽感",
-        "中期：顺着这条反常规则滚大利益与势力博弈",
+        `初期：${w.firstAction}`,
+        "中期：顺着这条反常规则滚大利益、代价与势力博弈",
         "后期：掀开这个异变背后的更大世界真相",
       ],
       tags: [w.genre, w.hookLabel],
@@ -1440,6 +1444,7 @@ export function App() {
                         <div className="row-between" style={{ gap: 6 }}>
                           <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                             <span className="badge">{w.genre}</span>
+                            {w.tone && <span className="badge">{w.tone}</span>}
                             <strong style={{ fontSize: 13 }}>{w.hookLabel}</strong>
                           </div>
                           <span
@@ -1452,6 +1457,21 @@ export function App() {
                         <div style={{ fontSize: 14, lineHeight: 1.65, fontWeight: 500 }}>
                           {w.spark}
                         </div>
+                        {w.firstAction && (
+                          <div
+                            style={{
+                              fontSize: 12.5,
+                              color: "var(--accent)",
+                              background: "rgba(0,0,0,0.03)",
+                              padding: "5px 8px",
+                              borderRadius: 6,
+                              lineHeight: 1.5,
+                            }}
+                          >
+                            <strong>第 1 天动作：</strong>
+                            {w.firstAction}
+                          </div>
+                        )}
                         <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>
                           母题：{w.anchor} ｜ 切口：{w.twist}
                         </div>

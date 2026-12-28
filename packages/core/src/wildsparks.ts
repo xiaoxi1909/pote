@@ -196,6 +196,8 @@ export interface WildCollision {
   anchor: string;
   /** Axiom lens (also populates `twist`) */
   twist: string;
+  /** Emotional temperature so a batch isn't 9/9 grimdark */
+  tone: string;
 }
 
 export interface WildSpark {
@@ -203,6 +205,10 @@ export interface WildSpark {
   genre: string;
   spark: string;
   hookLabel: string;
+  /** One crisp playable protagonist handle / Day-1 action (prevents museum-exhibit lore!) */
+  firstAction: string;
+  /** Emotional temperature tag */
+  tone: string;
   anchor: string;
   twist: string;
   freshnessScore: number;
@@ -244,6 +250,15 @@ function resolveEngine(genre: string): GenreSparkEngine {
  * - Assigns a DIFFERENT motif dimension to each slot of the same genre so
  *   sparks can NEVER cluster on the same trope (like 3 "飞升" cards in a row).
  */
+const TONE_PALETTE = [
+  "痛快爽赢（主角直接占大便宜、亮手艺、越玩越富）",
+  "轻快奇趣（画面明亮奇妙、带点幽默与新鲜感）",
+  "热血燃感（逆境破局、硬刚强敌、燃点足）",
+  "诡秘悬念（毛骨悚然但逻辑严密、越查越深）",
+  "反差幽默（正经大场面里冒出令人会心一笑的歪理）",
+  "史诗奇观（宏大苍凉、世界格局震撼）",
+] as const;
+
 export function rollWildCollisions(
   genres: string[],
   count = 15,
@@ -255,6 +270,7 @@ export function rollWildCollisions(
   const usedByGenre = new Map<string, Set<string>>();
   const lensCursor = new Map<string, number>();
   const shuffledLenses = new Map<string, string[]>();
+  const shuffledTones = shuffle(TONE_PALETTE);
   const out: WildCollision[] = [];
 
   for (let i = 0; i < count; i++) {
@@ -278,8 +294,9 @@ export function rollWildCollisions(
     const cursor = lensCursor.get(engine.genre) ?? 0;
     lensCursor.set(engine.genre, cursor + 1);
     const lens = lenses[cursor % lenses.length]!;
+    const tone = shuffledTones[i % shuffledTones.length]!;
 
-    out.push({ index: i, genre: engine.genre, anchor: motif, twist: lens });
+    out.push({ index: i, genre: engine.genre, anchor: motif, twist: lens, tone });
   }
   return out;
 }
@@ -291,6 +308,7 @@ const RawSparkBatchSchema = z.object({
         index: z.number().int().min(0),
         hookLabel: z.string().min(1).max(20),
         spark: z.string().min(1).max(120),
+        firstAction: z.string().min(1).max(60),
       }),
     )
     .min(1),
@@ -309,34 +327,35 @@ const CriticBatchSchema = z.object({
     .min(1),
 });
 
-const DIVERGE_SYSTEM = `你是极懂各大网文赛道区隔的顶尖脑洞主笔。
-【灵感不是大纲，也不是拼贴段子！】
-你只写 **1 句 22–52 字的「世界底层反常公理 / 强画面脑洞」**，让人读完 2 秒钟就心里一震、自己忍不住开始脑补后续剧情！
+const DIVERGE_SYSTEM = `你是极懂各大网文赛道区隔与连载可玩性的顶尖脑洞主笔。
+【灵感不是大纲，也不是拼贴段子，更不是冷冰冰的博物馆背景展签！】
+你只写 **1 句 22–52 字的鲜活火种 + 1 句 10–24 字「主角第 1 天就能干嘛」的行动抓手**！
 
-最关键的三大铁律：
+最关键的四大铁律：
 1. **理清包含关系与赛道边界**
    - 「都市脑洞」：现代都市日常里的反常识规则/能力/异变，零门槛秒懂、有趣或细思极恐；
    - 「玄幻脑洞」：**大类（包含仙侠修真作为其中一支）**——可以写宗门、飞升、渡劫，**但绝不能只写宗门和飞升**，要同批铺开王朝军团、神明祭祀、血脉异兽、禁区遗迹、序列词条、异界真相、黑市贸易等多维奇观；
    - 「仙侠修真」：**玄幻之下的子分支**——聚焦长生、大道、因果债、宗门/散修、山海精怪、丹符阵剑、仙凡之隔（不含西幻/序列/非修真玄幻元素，也别塞现代职场烂梗）。
-2. **宁拧歪一条底层常识，绝不强行硬拼两个不搭的词**（不要写“渡劫打麻将”“外卖员汇报飞天特权”这种逻辑断裂、笑两秒就死的假脑洞！）；
-3. **同批之间母题绝对拉开差距**——严格顺着每一条分配给你的【赛道 + 母题维度 + 拧歪方式】去想，不要重复同一个意象！
+2. **用词贴合世界质感**：玄幻/仙侠里用“灯油簿 / 燃灯录”而不是汽车味的“油耗账册”；避免现代办公词出戏。
+3. **打破单一揭秘句式 & 暗黑扎堆**：严格按每个槽位分配的【情绪温度】去写！不要满屏都是“世人以为 X，其实 Y”和黑雨/尸身/流血，要让爽快、奇趣、幽默、燃感和诡秘各占席位！
+4. **必须有可玩的行动抓手（firstAction）**：说清主角第 1 章立刻能干的一件具体小事/占便宜/破局动作（例如“提着锤子连夜砸了三座野庙逼神还寿”），绝不交空洞背景板！
 
-不写书名，不写前期/中期/后期大纲，只留最抓人、最留白的那一瞬间！
-返回严格 JSON：{"sparks":[{"index":0,"hookLabel":"3-7字短标签","spark":"22-52字真能开书的脑洞火种"}]}。`;
+返回严格 JSON：{"sparks":[{"index":0,"hookLabel":"3-7字短标签","spark":"22-52字真能开书的脑洞火种","firstAction":"10-24字主角第1天干的具体动作"}]}。`;
 
 const CLICHE_CRITIC_SYSTEM = `你是看过三千本起点/番茄/知乎网文、冷血毒舌的首席筛稿责编。
-你的唯一任务：**把一批 1 句话火种里所有老套、段子化、硬凑、串赛道、或同批撞题的货色无情毙掉！**
+你的唯一任务：**把一批 1 句话火种里所有老套、段子化、硬凑、串赛道、背景展签化、或同批撞题的货色无情毙掉！**
 
-四条必杀线（踩中任意一条直接 killed=true，score ≤ 5）：
+五条必杀线（踩中任意一条直接 killed=true，score ≤ 5）：
 1. **段子/强力胶拼贴**：把两个不搭的词硬粘一起只能笑 2 秒、撑不住长篇（如修真打麻将/填PPT/点赞谈条件）；
 2. **命题硬凑 / 逻辑断裂**：前提压根不成立、一眼闻出 AI 在硬凑词语；
 3. **越界/失味**：玄幻包含修真（所以标着「玄幻脑洞」写宗门或飞升**允许**，不许误杀！），但反过来标着「仙侠修真」却写成西幻骑士/序列机械/满嘴现代职场笑话 → 毙！
 4. **同批撞题 / 扎堆单一元素**：如果同批里出现 2 条以上扎堆同一个核心意象（例如连续 3 条都在写飞升、都在写雷劫、都在写测灵石），**只留最绝的那 1 条，其余全部 killed=true 并注明“与第X条撞题”！**
+5. **纯背景展签（不能动笔）**：如果 \`firstAction\` 空泛无力（如“主角开始调查真相”），说明它只是世界观词条、不是可连载的小说火种 → 扣分或毙掉！
 
 评分标准：
-- 1–5 分：killed=true（毙掉，宁缺毋滥，通常毙掉 40%–60%）
+- 1–5 分：killed=true（毙掉，宁缺毋滥，通常毙掉 35%–55%）
 - 6–7 分：勉强可看，有点味道
-- 8–10 分：真正改写了底层常识、带奇观或强钩子、一看就能撑起一整本长篇！
+- 8–10 分：真正好玩、画面鲜活、主角第 1 天动作带劲、且明显能顺着规则越滚越大的长篇火种！
 verdict 用一句直白毒舌人话（≤24 字）。确保输入的每个 index 都有对应评价。
 返回严格 JSON：{"reviews":[{"index":0,"freshnessScore":7,"killed":false,"verdict":"..."}]}。`;
 
@@ -368,15 +387,15 @@ export async function generateWildSparks(
   const slotLines = collisions
     .map(
       (c) =>
-        `[${c.index}] 赛道=${c.genre} ｜ 母题=${c.anchor} ｜ 拧歪方向=${c.twist}`,
+        `[${c.index}] 赛道=${c.genre} ｜ 温度=${c.tone} ｜ 母题=${c.anchor} ｜ 切口=${c.twist}`,
     )
     .join("\n");
 
   const divergePrompt = [
     `以下是本次勾选的赛道边界（各赛道味道必须截然不同，绝不串味）：\n${engineGuide}`,
-    `\n请严格按下方 ${collisions.length} 个互不撞题的槽位，各自写 1 条 **22–52 字、能真正长成一本好小说（而不是 2 秒段子）** 的超短火种：\n${slotLines}`,
+    `\n请严格按下方 ${collisions.length} 个互不撞题的槽位，各自写 1 条 **22–52 字、能真正长成一本好小说（而不是 2 秒段子）** 的超短火种，并配上 1 句主角第 1 天就能动手的 \`firstAction\`：\n${slotLines}`,
     options.moodHint?.trim() ? `\n【作者口味提示】${options.moodHint.trim()}` : "",
-    `\n返回严格 JSON：{"sparks":[...${collisions.length}条]}。`,
+    `\n返回严格 JSON：{"sparks":[...${collisions.length}条]}。注意：不要满批套用“世人以为X其实Y”的同一句式！`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -390,7 +409,7 @@ export async function generateWildSparks(
       temperature: 0.84,
       maxTokens: 12288,
       timeoutMs: 120_000,
-      label: `野火种盲盒 ① 分赛道公理发散（${uniqueGenres.join("/")} · ${collisions.length}槽）`,
+      label: `野火种盲盒 ① 分赛道多温度发散（${uniqueGenres.join("/")} · ${collisions.length}槽）`,
     },
   );
 
@@ -399,7 +418,12 @@ export async function generateWildSparks(
     .map((c) => {
       const hit = byIdx.get(c.index);
       if (!hit) return null;
-      return { ...c, hookLabel: hit.hookLabel.trim(), spark: hit.spark.trim() };
+      return {
+        ...c,
+        hookLabel: hit.hookLabel.trim(),
+        spark: hit.spark.trim(),
+        firstAction: hit.firstAction.trim(),
+      };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
 
@@ -408,9 +432,12 @@ export async function generateWildSparks(
   }
 
   const criticPrompt = [
-    `以下是刚生成的 ${aligned.length} 条分赛道超短火种，请按四条必杀线（段子硬拼 / 逻辑断裂 / 串赛道 / 同批撞题）无情筛稿：`,
+    `以下是刚生成的 ${aligned.length} 条分赛道超短火种，请按五条必杀线（段子硬拼 / 逻辑断裂 / 越界失味 / 同批撞题 / 纯背景展签无行动抓手）无情筛稿：`,
     aligned
-      .map((a) => `[${a.index}]（${a.genre}）${a.hookLabel}：${a.spark}`)
+      .map(
+        (a) =>
+          `[${a.index}]（${a.genre} · ${a.tone.split("（")[0]}）${a.hookLabel}：${a.spark} ｜ 第1天动作：${a.firstAction}`,
+      )
       .join("\n"),
     `\n请按 index 逐条返回严格 JSON：{"reviews":[...]}。记住：玄幻脑洞包含修真（宗门/飞升允许，不许误杀）；但仙侠修真不得混入非修真西幻/现代职场梗；任何同批扎堆同一个意象（如连续多条飞升/雷劫）只留最强 1 条！`,
   ].join("\n");
@@ -424,7 +451,7 @@ export async function generateWildSparks(
       temperature: 0.15,
       maxTokens: 8192,
       timeoutMs: 90_000,
-      label: `野火种盲盒 ② 毒舌责编筛老梗/查撞题/防串味（${aligned.length}条）`,
+      label: `野火种盲盒 ② 毒舌责编筛老梗/查撞题/查可玩性（${aligned.length}条）`,
     },
   );
 
@@ -438,6 +465,8 @@ export async function generateWildSparks(
       genre: a.genre,
       hookLabel: a.hookLabel,
       spark: a.spark,
+      firstAction: a.firstAction,
+      tone: a.tone.split("（")[0] ?? a.tone,
       anchor: a.anchor,
       twist: a.twist,
       freshnessScore: score,

@@ -839,6 +839,7 @@ describe("@novelos/core multi-model config & spark seeds", () => {
                   idx === 0
                     ? "头顶突然飘出寿命倒计时，还欠费五十年。"
                     : `一段完全新鲜的第${idx}号反常画面，留白钩住想象力。`,
+                firstAction: `第${idx}天主角当场试探出第一笔好处。`,
               })),
             })
           : JSON.stringify({
