@@ -372,13 +372,29 @@ export async function callChat(
   if (options.maxTokens) body.max_tokens = options.maxTokens;
   if (options.jsonMode) body.response_format = { type: "json_object" };
 
-  try {
-    const res = await fetch(endpoint, {
+  const makeRequest = async () =>
+    fetch(endpoint, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
       signal: controller.signal,
     });
+
+  try {
+    let res: Response;
+    try {
+      res = await makeRequest();
+    } catch (firstNetErr) {
+      if ((firstNetErr as Error).name === "AbortError") throw firstNetErr;
+      // One short automatic retry for transient upstream resets (ECONNRESET / UND_ERR_SOCKET / fetch failed)
+      await new Promise((r) => setTimeout(r, 1200));
+      res = await makeRequest();
+    }
+
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      await new Promise((r) => setTimeout(r, 1200));
+      res = await makeRequest();
+    }
 
     const rawText = await res.text();
     if (!res.ok) {
@@ -484,8 +500,13 @@ export async function callChat(
       trace.error = timeoutErr.message;
       throw timeoutErr;
     }
-    trace.error = (err as Error)?.message ?? String(err);
-    throw err;
+    const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
+    const causeDetail = cause?.code || cause?.message
+      ? `（底层原因：${[cause.code, cause.message].filter(Boolean).join(" / ")}）`
+      : "";
+    const msg = `${(err as Error)?.message ?? String(err)}${causeDetail}`;
+    trace.error = msg;
+    throw causeDetail ? new Error(msg) : err;
   } finally {
     clearTimeout(timeout);
   }

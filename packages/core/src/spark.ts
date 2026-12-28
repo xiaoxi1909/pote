@@ -697,7 +697,7 @@ export async function repairSparkCard(
     EXPAND_SYSTEM,
     userPrompt,
     SparkBatchSchema,
-    { temperature: 0.65, maxTokens: 6144, timeoutMs: 120_000 },
+    { temperature: 0.65, maxTokens: 8192, timeoutMs: 120_000 },
   );
 
   const raw = res.data.sparks[0];
