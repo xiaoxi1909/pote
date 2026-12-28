@@ -127,9 +127,11 @@ export {
   LivingSeedBatchSchema,
   LivingSeedItemSchema,
   REFRACT_LENSES,
+  SPARK_GENRES,
   ThreeGatesSchema,
   distillFragment,
   findNounLeaks,
+  formatGenreConstraint,
   growSparkSeed,
   pulseSparks,
 } from "./refract.js";
@@ -140,6 +142,7 @@ export type {
   EntryModeMeta,
   LivingSeed,
   PulseInput,
+  SparkGenreOption,
 } from "./refract.js";
 
 export {

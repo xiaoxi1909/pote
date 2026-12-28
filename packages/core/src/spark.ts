@@ -421,6 +421,7 @@ export async function generateSparks(
     seeds?: SeedTriple;
     realSlice?: string;
     mode?: "free" | "seeded";
+    genre?: string;
     moodHint?: string;
     feedback?: string;
     useOrthogonalAxes?: boolean;
@@ -460,6 +461,9 @@ export async function generateSparks(
         ]
           .filter(Boolean)
           .join("\n")
+      : "",
+    input.genre?.trim()
+      ? `【硬性题材锁定】所有候选故事都必须严格属于：${input.genre.trim()}（不要跑偏到其它题材，尤其不要退化成枯燥写实办事/职场琐事！）`
       : "",
     input.moodHint?.trim() ? `【读者偏好提示】${input.moodHint.trim()}` : "",
     input.feedback?.trim() ? `【上轮修改意见】${input.feedback.trim()}` : "",

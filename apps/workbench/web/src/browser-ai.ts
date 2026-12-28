@@ -476,6 +476,7 @@ export async function browserGenerateSparks(
     realSlice?: string;
     recentCards?: SparkCard[];
     mode?: "free" | "seeded";
+    genre?: string;
     moodHint?: string;
     feedback?: string;
     taste: string;
@@ -507,6 +508,9 @@ export async function browserGenerateSparks(
         ]
           .filter(Boolean)
           .join("\n")
+      : "",
+    input.genre?.trim()
+      ? `【硬性题材锁定】所有候选故事必须严格属于：${input.genre.trim()}（不要跑偏到其它题材，尤其不要退化成枯燥写实职场办事剧！）`
       : "",
     input.moodHint?.trim() ? `【读者偏好提示】${input.moodHint.trim()}` : "",
     input.feedback?.trim() ? `【上轮修改意见】${input.feedback.trim()}` : "",
@@ -913,6 +917,7 @@ export async function browserPulseSparks(
     entryMode: EntryMode;
     inputText?: string;
     distilledTension?: DistilledTension;
+    genre?: string;
     moodHint?: string;
     taste: string;
     count?: number;
@@ -944,11 +949,14 @@ export async function browserPulseSparks(
     sourceNote = `${labelMap[input.entryMode]}：${(input.inputText ?? "").slice(0, 32)}`;
     instruction = `【${labelMap[input.entryMode]}模式】起点：${input.inputText ?? ""}\n请给出 ${count} 粒风格拉开差距、可写长篇的故事活籽。`;
   }
+  const genreLine = input.genre?.trim()
+    ? `【硬性题材锁定】全部 ${count} 粒活籽都必须严格属于：${input.genre.trim()}（重点突出脑洞、有趣、反常识/规则错位与强爽感，绝不要跑偏到枯燥写实职场/家庭琐事！）\n`
+    : "";
   const res = await browserStructured(
     provider,
     apiKey,
     "你是擅长捕捉让人心头一动的故事孵化器。只给简短鲜活的 6 粒故事活籽，用大白话讲人话，标题不加《》。",
-    `${instruction}\n${input.moodHint ? `口味偏好：${input.moodHint}` : ""}\n【品味记忆】\n${input.taste.slice(0, 1500)}\n返回 JSON：{"seeds":[{"title":"不带《》","oneLiner":"一句话","aliveFactor":"活在哪","arenaHint":"题材短词","threeDoors":["初期","中期","后期"],"tags":["标签"]}]}`,
+    `${genreLine}${instruction}\n${input.moodHint ? `口味偏好：${input.moodHint}` : ""}\n【品味记忆】\n${input.taste.slice(0, 1500)}\n返回 JSON：{"seeds":[{"title":"不带《》","oneLiner":"一句话","aliveFactor":"活在哪","arenaHint":"题材短词","threeDoors":["初期","中期","后期"],"tags":["标签"]}]}`,
     (raw) => {
       const o = raw as { seeds?: Array<Record<string, unknown>> };
       if (!Array.isArray(o?.seeds) || o.seeds.length === 0) throw new Error("活籽结果为空");

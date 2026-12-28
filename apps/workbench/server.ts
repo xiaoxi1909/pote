@@ -309,6 +309,7 @@ async function handleApi(
       entryMode: EntryMode;
       inputText?: string;
       distilledTension?: DistilledTension;
+      genre?: string;
       moodHint?: string;
       useOrthogonalAxes?: boolean;
       count?: number;
@@ -323,6 +324,7 @@ async function handleApi(
       entryMode: body.entryMode ?? "emotion",
       ...(body.inputText ? { inputText: body.inputText } : {}),
       ...(body.distilledTension ? { distilledTension: body.distilledTension } : {}),
+      ...(body.genre ? { genre: body.genre } : {}),
       ...(body.moodHint ? { moodHint: body.moodHint } : {}),
       ...(body.useOrthogonalAxes !== undefined
         ? { useOrthogonalAxes: body.useOrthogonalAxes }
@@ -353,6 +355,7 @@ async function handleApi(
       seeds?: SeedTriple;
       realSlice?: string;
       mode?: "free" | "seeded";
+      genre?: string;
       moodHint?: string;
       feedback?: string;
       useOrthogonalAxes?: boolean;
@@ -374,6 +377,7 @@ async function handleApi(
       ...(body.seeds ? { seeds: body.seeds } : {}),
       ...(body.realSlice ? { realSlice: body.realSlice } : {}),
       ...(body.mode ? { mode: body.mode } : {}),
+      ...(body.genre ? { genre: body.genre } : {}),
       ...(body.moodHint ? { moodHint: body.moodHint } : {}),
       ...(body.feedback ? { feedback: body.feedback } : {}),
       ...(body.useOrthogonalAxes !== undefined

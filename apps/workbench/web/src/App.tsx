@@ -95,6 +95,47 @@ export function App() {
     emotion: "",
   });
   const [locked, setLocked] = useState<Partial<Record<keyof SeedTriple, boolean>>>({});
+  const GENRE_OPTIONS = [
+    "都市脑洞",
+    "玄幻脑洞",
+    "仙侠修真",
+    "悬疑灵异",
+    "科幻末世",
+    "历史架空",
+    "轻喜剧日常",
+  ] as const;
+  const [selectedGenres, setSelectedGenres] = useState<string[]>(() => {
+    try {
+      const saved = window.localStorage.getItem("novelos_spark_genres");
+      if (saved) {
+        const arr = JSON.parse(saved) as unknown;
+        if (Array.isArray(arr)) return arr.filter((x): x is string => typeof x === "string");
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return ["都市脑洞", "玄幻脑洞"];
+  });
+  const toggleGenre = (g: string) => {
+    setSelectedGenres((prev) => {
+      const next = prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g];
+      try {
+        window.localStorage.setItem("novelos_spark_genres", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+  const clearGenres = () => {
+    setSelectedGenres([]);
+    try {
+      window.localStorage.setItem("novelos_spark_genres", "[]");
+    } catch {
+      // ignore
+    }
+  };
+  const selectedGenreStr = selectedGenres.join("、");
   const [moodHint, setMoodHint] = useState("");
   const [feedback, setFeedback] = useState("");
   const [sparks, setSparks] = useState<SparkCard[]>([]);
@@ -526,6 +567,7 @@ export function App() {
             entryMode,
             ...(entryMode !== "refract" ? { inputText: entryText } : {}),
             ...(chosenTension ? { distilledTension: chosenTension } : {}),
+            ...(selectedGenreStr ? { genre: selectedGenreStr } : {}),
             moodHint,
             taste: tasteDraft || state.taste,
           },
@@ -537,6 +579,7 @@ export function App() {
             entryMode,
             ...(entryMode !== "refract" ? { inputText: entryText } : {}),
             ...(chosenTension ? { distilledTension: chosenTension } : {}),
+            ...(selectedGenreStr ? { genre: selectedGenreStr } : {}),
             moodHint,
             useOrthogonalAxes,
           }),
@@ -632,6 +675,7 @@ export function App() {
             realSlice: entryText,
             recentCards: sparks,
             mode: effectiveMode,
+            ...(selectedGenreStr ? { genre: selectedGenreStr } : {}),
             moodHint,
             feedback,
             taste: tasteDraft || state.taste,
@@ -648,6 +692,7 @@ export function App() {
             seeds: effectiveMode === "seeded" ? seeds : { role: "", rule: "", emotion: "" },
             realSlice: entryText,
             mode: effectiveMode,
+            ...(selectedGenreStr ? { genre: selectedGenreStr } : {}),
             moodHint,
             feedback,
             useOrthogonalAxes,
@@ -1332,6 +1377,46 @@ export function App() {
                   </div>
                 </div>
               )}
+
+              <div className="control-row" style={{ gap: 6, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
+                <span style={{ fontSize: 12.5, color: "var(--ink-soft)", fontWeight: 600, marginRight: 2 }}>
+                  题材方向：
+                </span>
+                <button
+                  type="button"
+                  className={`chip ${selectedGenres.length === 0 ? "active" : ""}`}
+                  style={
+                    selectedGenres.length === 0
+                      ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)" }
+                      : undefined
+                  }
+                  onClick={clearGenres}
+                >
+                  不限题材
+                </button>
+                {GENRE_OPTIONS.map((g) => {
+                  const active = selectedGenres.includes(g);
+                  return (
+                    <button
+                      key={g}
+                      type="button"
+                      className="chip"
+                      style={
+                        active
+                          ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)", fontWeight: 600 }
+                          : undefined
+                      }
+                      onClick={() => toggleGenre(g)}
+                    >
+                      {active ? "✓ " : ""}
+                      {g}
+                    </button>
+                  );
+                })}
+                <span style={{ fontSize: 11.5, color: "var(--ink-faint)", marginLeft: 4 }}>
+                  {selectedGenres.length > 0 ? `已锁定：${selectedGenres.join(" / ")}（可多选）` : "自由跨题材"}
+                </span>
+              </div>
 
               <div className="control-row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <input

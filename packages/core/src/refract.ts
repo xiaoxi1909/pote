@@ -218,11 +218,76 @@ export const REFRACT_LENSES = [
   "掀开制度底牌：往下深挖才发现，这根本不是某个人的贪心，而是整套大规矩离开这笔假账就转不动",
 ] as const;
 
+export interface SparkGenreOption {
+  key: string;
+  label: string;
+  promptHint: string;
+}
+
+export const SPARK_GENRES: readonly SparkGenreOption[] = [
+  {
+    key: "都市脑洞",
+    label: "都市脑洞",
+    promptHint: "现代都市 + 反常识系统/异能/规则错位/邪门金手指，零门槛秒懂、有趣好玩、强信息差与爽快回报（不要写成枯燥现实职场办事剧）",
+  },
+  {
+    key: "玄幻脑洞",
+    label: "玄幻脑洞",
+    promptHint: "东方玄幻/异界修行 + 反套路金手指/邪门规则机制/大世界观错位，自带升级空间、奇观有趣味、爽感直给",
+  },
+  {
+    key: "仙侠修真",
+    label: "仙侠修真",
+    promptHint: "宗门长生/劫数因果/歪门大道，兼顾仙气趣味与人心算计",
+  },
+  {
+    key: "悬疑灵异",
+    label: "悬疑灵异",
+    promptHint: "规则怪谈/民俗志怪/诡异日常，靠反常细节与破局智斗抓人",
+  },
+  {
+    key: "科幻末世",
+    label: "科幻末世",
+    promptHint: "废土生存/星际文明/赛博规则，高概念压迫感与硬核破局",
+  },
+  {
+    key: "历史架空",
+    label: "历史架空",
+    promptHint: "王朝权谋/边塞市井/古代奇技，人物活色生香、借势翻盘",
+  },
+  {
+    key: "轻喜剧日常",
+    label: "轻喜剧日常",
+    promptHint: "反差萌人设、沙雕嘴炮、日常小事里闹出大笑话与温暖",
+  },
+] as const;
+
+export function formatGenreConstraint(genre?: string): string {
+  const raw = genre?.trim() ?? "";
+  if (!raw) return "";
+  const selected = raw
+    .split(/[、,，/]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (selected.length === 0) return "";
+  const details = selected.map((name) => {
+    const found = SPARK_GENRES.find((g) => g.key === name || g.label === name);
+    return found ? `· ${found.label}：${found.promptHint}` : `· ${name}`;
+  });
+  return [
+    `【硬性题材锁定（必须严格遵守，不要跑偏到其它题材！）】`,
+    `用户指定只生成以下题材：${selected.join(" / ")}`,
+    ...details,
+  ].join("\n");
+}
+
 export interface PulseInput {
   entryMode: EntryMode;
   inputText?: string;
   /** Used in `refract` mode: ONLY the distilled tension passes through (original nouns physically excluded!) */
   distilledTension?: DistilledTension;
+  /** Hard genre lock (e.g. "都市脑洞" or "都市脑洞、玄幻脑洞") */
+  genre?: string;
   moodHint?: string;
   useOrthogonalAxes?: boolean;
   count?: number;
@@ -295,13 +360,16 @@ export async function pulseSparks(
           .join("\n")
       : "";
 
+  const genreLock = formatGenreConstraint(input.genre);
   const userPrompt = [
+    genreLock,
     entryInstruction,
     axesHint,
     input.moodHint?.trim() ? `\n【额外口味偏好】${input.moodHint.trim()}` : "",
     taste ? `\n【读者品味记忆（taste.md）】\n${taste}` : "",
     `\n请返回严格 JSON：{"seeds":[...${count}条]}`,
     `每条包含：title(书名不带《》), oneLiner(一句大白话), aliveFactor(它活在哪), arenaHint(题材/世界短词), threeDoors(2-3条不同阶段的故事走向), tags(2-3个短标签)。`,
+    genreLock ? `再次确认：全部 ${count} 粒活籽都必须严格属于指定题材（${input.genre}），不要混入无关写实职场/家庭琐事！` : "",
   ]
     .filter(Boolean)
     .join("\n");
