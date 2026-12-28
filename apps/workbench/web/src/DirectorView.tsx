@@ -146,6 +146,7 @@ export function DirectorView(props: DirectorViewProps) {
   const [factAudit, setFactAudit] = useState<{
     score: number;
     summary: string;
+    checkedLedger?: string;
     auditorName: string;
     auditorModel: string;
     issues: Array<{
@@ -157,6 +158,17 @@ export function DirectorView(props: DirectorViewProps) {
     }>;
   } | null>(null);
 
+  // Blind-read simulator (strictly hides outline/contract, tests opening hook!)
+  const [blindReading, setBlindReading] = useState(false);
+  const [blindReport, setBlindReport] = useState<{
+    keepReadingScore: number;
+    dropOffQuote: string;
+    dropOffReason: string;
+    missingElements: string[];
+    hookRewrites: Array<{ angle: string; opening: string }>;
+    readerName: string;
+  } | null>(null);
+
   useEffect(() => {
     const anyBusy =
       loadingDirs ||
@@ -165,9 +177,10 @@ export function DirectorView(props: DirectorViewProps) {
       bookkeeping ||
       humanizing ||
       auditing ||
+      blindReading ||
       applyingFixIdx !== null;
     onBusyChange?.(anyBusy);
-  }, [loadingDirs, drafting, rewriting, bookkeeping, humanizing, auditing, applyingFixIdx, onBusyChange]);
+  }, [loadingDirs, drafting, rewriting, bookkeeping, humanizing, auditing, blindReading, applyingFixIdx, onBusyChange]);
 
   // Sync outline fields when switching chapter
   useEffect(() => {
@@ -175,6 +188,7 @@ export function DirectorView(props: DirectorViewProps) {
     setRewritePreview(null);
     setSelRange(null);
     setFactAudit(null);
+    setBlindReport(null);
     setAnnotateMode(false);
     setActiveIssueIdx(null);
     setPlanGoal(activePlan?.goal ?? "");
@@ -498,6 +512,35 @@ export function DirectorView(props: DirectorViewProps) {
       onNotify((err as Error).message, "error");
     } finally {
       setAuditing(false);
+      onTraceRefresh();
+    }
+  };
+
+  const handleBlindRead = async () => {
+    if (!selectedSlug || !activeChapter) return;
+    if (chapterContent.trim().length < 80) {
+      onNotify("正文太短，先写完再做路人盲读", "error");
+      return;
+    }
+    setBlindReading(true);
+    try {
+      if (dirty) onSaveChapter();
+      const res = await fetch("/api/director/blind-read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: selectedSlug, chapterId: activeChapter.id }),
+      });
+      const data = (await res.json()) as {
+        report?: typeof blindReport;
+        error?: string;
+      };
+      if (!res.ok || !data.report) throw new Error(data.error ?? "盲读失败");
+      setBlindReport(data.report);
+      onNotify(`路人盲读追读分：${data.report.keepReadingScore}/10，已给 2 版强钩子新开头`);
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setBlindReading(false);
       onTraceRefresh();
     }
   };
@@ -1481,6 +1524,13 @@ export function DirectorView(props: DirectorViewProps) {
                 <div className="control-row" style={{ gap: 6, flexWrap: "wrap" }}>
                   <button
                     className="btn btn-sm"
+                    disabled={blindReading}
+                    onClick={() => void handleBlindRead()}
+                  >
+                    {blindReading ? "路人盲读中…" : "路人盲读·测开篇"}
+                  </button>
+                  <button
+                    className="btn btn-sm"
                     disabled={auditing}
                     onClick={() => void handleFactAudit()}
                   >
@@ -1582,6 +1632,97 @@ export function DirectorView(props: DirectorViewProps) {
                       点上方「在正文里高亮查看」即可直接在出问题的原句下面点「应用这一条」或「定位去手改」。
                     </div>
                   )}
+                  {factAudit.checkedLedger && (
+                    <details style={{ fontSize: 12 }}>
+                      <summary style={{ cursor: "pointer", color: "var(--ink-soft)" }}>
+                        查看审校硬账核对过程
+                      </summary>
+                      <pre
+                        style={{
+                          whiteSpace: "pre-wrap",
+                          margin: "6px 0 0",
+                          padding: 8,
+                          borderRadius: 6,
+                          background: "var(--surface)",
+                          border: "1px solid var(--border)",
+                          fontFamily: "inherit",
+                        }}
+                      >
+                        {factAudit.checkedLedger}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+              )}
+
+              {blindReport && (
+                <div
+                  style={{
+                    border: "1px solid var(--accent-soft, #d4a373)",
+                    borderRadius: 12,
+                    padding: 12,
+                    background: "var(--surface)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 10,
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <strong>
+                      路人盲读追读分（{blindReport.keepReadingScore}/10 · 屏蔽了大纲和设定）
+                    </strong>
+                    <button className="btn btn-sm btn-ghost" onClick={() => setBlindReport(null)}>
+                      收起
+                    </button>
+                  </div>
+                  <div style={{ background: "#fef3f2", border: "1px solid #fecdca", borderRadius: 8, padding: 8, lineHeight: 1.5 }}>
+                    <div>
+                      <strong>最先想划走的一句：</strong>「{blindReport.dropOffQuote}」
+                    </div>
+                    <div style={{ color: "#b42318", marginTop: 3 }}>
+                      原因：{blindReport.dropOffReason}
+                    </div>
+                  </div>
+                  {blindReport.missingElements.length > 0 && (
+                    <div className="control-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                      <span style={{ color: "var(--ink-soft)" }}>本章最缺：</span>
+                      {blindReport.missingElements.map((el, i) => (
+                        <span key={i} className="badge">{el}</span>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>
+                    {blindReport.hookRewrites.map((hr, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          background: "var(--surface-muted)",
+                          border: "1px solid var(--border)",
+                          borderRadius: 10,
+                          padding: 10,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ fontWeight: 700 }}>强钩子开头 {i + 1}：{hr.angle}</div>
+                        <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.75 }}>{hr.opening}</div>
+                        <button
+                          className="btn btn-primary btn-sm"
+                          style={{ marginTop: "auto" }}
+                          onClick={() => {
+                            const splitIdx = chapterContent.indexOf("\n\n", 180);
+                            const rest = splitIdx !== -1 ? chapterContent.slice(splitIdx + 2) : chapterContent;
+                            onChapterContentChange(`${hr.opening.trim()}\n\n${rest}`);
+                            onNotify(`已替换前段为「${hr.angle}」强钩子开头，记得通顺衔接并点「保存正文」`, "ok");
+                          }}
+                        >
+                          用这版替换开头
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

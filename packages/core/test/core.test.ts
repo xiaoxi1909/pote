@@ -13,6 +13,7 @@ import {
   assignSparkAxes,
   auditChapterFacts,
   auditSparkCard,
+  blindReadChapter,
   callChat,
   cleanTitle,
   clearAiTraces,
@@ -20,6 +21,7 @@ import {
   draftChapterTwoPass,
   extractChapterBookkeeping,
   extractJsonBlock,
+  extractNumericLedger,
   findNounLeaks,
   formatNovelParagraphs,
   generateSparks,
@@ -647,6 +649,17 @@ describe("@novelos/core multi-model config & spark seeds", () => {
           });
         } else if (sys.includes("完整一章正文")) {
           content = "周四上午九点四十，老陈把灰色面包车停进民政局后巷第二个车位。副驾上摊着记满时间戳的便签和两部旧手机。他不急着打电话，先把表翻扣在座垫上。".repeat(20);
+        } else if (sys.includes("路人网文读者")) {
+          content = JSON.stringify({
+            keepReadingScore: 4,
+            dropOffQuote: "九点三十八分，老陈把灰色面包车倒进民政局后巷",
+            dropOffReason: "开篇像监控录像慢铺垫，没有冲突和利益危机",
+            missingElements: ["开场炸弹", "戏剧讽刺"],
+            hookRewrites: [
+              { angle: "戏剧讽刺开场", opening: "风衣男刚把两万块拍在副驾上，老陈另一部手机屏幕就亮了——他太太刚刚转进来三千定金。" },
+              { angle: "危机倒计时开场", opening: "离十点半只剩十二分钟，再不交那份查勘顺序表，两边都要当场撕破脸。" },
+            ],
+          });
         } else if (sys.includes("外科手术式精准替换")) {
           content = JSON.stringify({
             patches: [
@@ -778,6 +791,14 @@ describe("@novelos/core multi-model config & spark seeds", () => {
 
       const formatted = formatNovelParagraphs("老陈点点头。“多少钱？”“一千八。”他推过报价单。“定金呢？”他顿了顿，“两百。”");
       expect(formatted).toContain("老陈点点头。\n\n“多少钱？”\n\n“一千八。”\n\n他推过报价单。\n\n“定金呢？”他顿了顿，“两百。”");
+
+      const ledger = extractNumericLedger("十点二十起加收八十，十点五十二之前转余下六百，又说你先转九百二排第一。");
+      expect(ledger).toContain("真实相差 = 32 分钟");
+      expect(ledger).toContain("九百二");
+
+      const br = await blindReadChapter(store, provider, book.slug, ch1.id);
+      expect(br.keepReadingScore).toBe(4);
+      expect(br.hookRewrites.length).toBe(2);
     } finally {
       store.closeAll();
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));

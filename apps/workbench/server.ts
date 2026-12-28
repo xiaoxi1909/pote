@@ -8,6 +8,7 @@ import {
   applyChapterFixes,
   auditChapterFacts,
   auditSparkCard,
+  blindReadChapter,
   clearAiTraces,
   createBookFromSpark,
   distillFragment,
@@ -700,6 +701,20 @@ async function handleApi(
     }
     const audit = await auditChapterFacts(store, provider, body.slug, body.chapterId);
     sendJson(res, 200, { audit });
+    return true;
+  }
+
+  // M2 本章导演台: blind-read simulator (strictly ignores outline/contract, diagnoses opening hook!)
+  if (method === "POST" && pathname === "/api/director/blind-read") {
+    const body = await readJsonBody<{ slug: string; chapterId: string }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "critic") ?? getProviderForRole(models, "draft") ?? getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先在「模型设置」中配置并启用模型 API Key" });
+      return true;
+    }
+    const report = await blindReadChapter(store, provider, body.slug, body.chapterId);
+    sendJson(res, 200, { report });
     return true;
   }
 

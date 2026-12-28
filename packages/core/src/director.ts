@@ -111,14 +111,19 @@ const DIRECTIONS_SYSTEM = `你是擅长连载网文节奏与戏剧推进的故�
 - 方向一（稳推主线）：顺着上一章钩子把当前买卖/矛盾往前拱实；
 - 方向二（抬高代价/反咬）：让对手、规则或主角自己的旧账突然卡脖子，逼主角当场表态；
 - 方向三（斜切破局）：用反直觉的角度、配角暗线或意外信息差撬开新局面。
-每条方向必须包含 3–5 个大白话动作细纲（谁在什么地方做了什么、结果如何），读完就能直接开写正文。`;
+创作底层准则（让章节真正让人想追读）：
+1. **讲述顺序 ≠ 时间流水账**：第 1 场直接切入正在发生的危机、反常交易或两难瞬间，不要从“先停车、先摆道具、先算月租”的慢铺垫开场；
+2. **5 步爽点情绪链**：压抑/逼到墙角 → 信息差杠杆反差 → 当场见血或见钱反转 → 对手变脸 → 更大危机钩子；
+3. **信息差视角**：明确标注本方向主要用哪种戏剧效果（**戏剧讽刺**=读者先知道底牌看角色踩坑 / **悬念**=双方都不知道 / **惊奇反转**=读者误信 A 真相是 B）；
+4. 每条方向控制好密度（1 章只打透 1 个核心交易/冲突，最多 2–3 个关键数字），包含 3–5 个大白话动作细纲。`;
 
-const SKELETON_SYSTEM = `你是注重现场感、因果严密与人物算计的网文主笔。
-请严格依据导演拍板的细纲和已有前情，写出**完整一章正文（约 2,400–3,200 字）**：
-- 直接从具体时间、地点、动作和对话落笔，让读者像站在现场看一场戏；
-- 人物说话符合各自的利益立场与潜台词，用动作、停顿、报价和细节体现心理，而不是长篇独白解释设定；
-- 时间线、金额、身份权限和道具位置严格前后一致；
-- 章末落在具体变化或新悬念上，让人想立刻点下一章。
+const SKELETON_SYSTEM = `你是精通黄金三章留存、情绪账户与信息差博弈的网文主笔。
+请严格依据导演拍板的细纲和已有前情，写出**完整一章正文（约 2,200–3,000 字）**：
+- **前 300 字死锁注意力**：第一句直接甩正在发生的危机、反常报价、利益撕破脸或致命信息差（把读者扔进冲突正中间），背景信息只在动作和对话间隙顺手漏出半句；
+- **情绪账户（先借债再还息）**：让主角或客户先实打实面临损失/被卡脖子/丢脸的压迫感，再靠信息差和规矩杠杆当场反转，写出对手变脸或付钱时的真肉疼；
+- **活用信息差**：适当让读者比场上某一方先知道半张底牌（戏剧讽刺），让人替他捏汗或等着看他踩坑；
+- 时间线、唯一人物指代、金额算术和现实程序权限严格前后一致；
+- 章末落在具体局面变化或新炸弹上，让人忍不住立刻点下一章。
 直接输出正文纯文本（可用自然段分隔，不要输出标题、说明或 Markdown 修饰）。`;
 
 const POLISH_SYSTEM = `你是写惯了市井现实与网文连载的老练作者，正在把一份太工整、太像分镜脚本的初稿改成**真正有活人呼吸感的小说正文**：
@@ -173,6 +178,7 @@ export interface ChapterFactIssue {
 export interface ChapterFactAudit {
   score: number;
   summary: string;
+  checkedLedger?: string;
   issues: ChapterFactIssue[];
   auditorName: string;
   auditorModel: string;
@@ -182,6 +188,7 @@ export interface ChapterFactAudit {
 const ChapterAuditSchema = z.object({
   score: z.number().int().min(1).max(10),
   summary: z.string().min(1).max(500),
+  checkedLedger: z.string().optional(),
   issues: z
     .array(
       z.object({
@@ -197,16 +204,146 @@ const ChapterAuditSchema = z.object({
 });
 
 const FACT_AUDIT_SYSTEM = `你是专门做“发稿前最后一道冷眼核查”的资深审校编辑。你不点评文采、不改作者腔调，只拿放大镜逐字核查 **5 类硬伤**：
-1. entity_split（人物裂变/指代混淆）：同一个人是否被写成了两个人（例如前文男方出来抽烟，后文“又下来一个风衣男”），或前文刚说某人不在场后文突然插话？
-2. time_math（时间线/时长算术）：时间戳是否严格递增？两段时间相减是不是算错了（例如 10:20 到 10:52 是 32 分钟而非 40 分钟）？
-3. money_math（金额/单价算术）：单价×数量、定金+尾款、总价加减是否算对？
-4. realism_break（现实常识/程序/权限穿帮）：现实里不可能成立的手段（例如政务大厅监控对个人手机直播回放、协议离婚与法院调解庭混用、刚离婚半年却自称站了四年）？
+1. entity_split（人物裂变/指代混淆）：同一个人是否被写成了两个人，或前后身份/人设矛盾（例如刚离婚半年却说站了四年）？
+2. time_math（时间线/时长算术）：结合下方程序提取的时间戳与真实分钟差，逐对核查“XX 到 YY = Z 分钟”有没有算错、时间戳是否倒流？
+3. money_math（金额/单价算术）：结合下方程序提取的金额清单，逐句核查所有金额前后是否打架（例如前面说余下六百、后面又冒出转九百二；或定金+尾款≠总价）？
+4. realism_break（现实常识/程序/权限穿帮）：现实里不可能成立的手段、明显错别字（如“在地站”误写）或违规细节？
 5. dialogue_repeat（重复追问/无效凑字）：同一句台词或同一件事是否无意义地反复问了两三遍？
 
-要求：
-- 每条必须逐字引用原文作为 quote，并给出可直接照改的 fixHint；
-- 真没问题就少报或报空（宁缺毋滥，最多 6 条），给出 8–10 分；
-- 返回严格 JSON：{"score":1-10,"summary":"一句总评","issues":[{"kind":"...","severity":"high|medium|low","quote":"原文","problem":"问题","fixHint":"改法"}]}。`;
+**必须先在 \`checkedLedger\` 里简明列出核对过的每组数字/时间算式与前后矛盾对照（如：查勘800-定金200=余600 vs 后文"转920" → 矛盾！），再填 \`issues\`！**
+每条 issue 必须逐字引用原文作为 quote，并给出可直接照改的 fixHint。
+返回严格 JSON：{"score":1-10,"summary":"一句总评","checkedLedger":"核账过程","issues":[{"kind":"...","severity":"high|medium|low","quote":"原文","problem":"问题","fixHint":"改法"}]}。`;
+
+export interface BlindReadReport {
+  keepReadingScore: number;
+  dropOffQuote: string;
+  dropOffReason: string;
+  missingElements: string[];
+  hookRewrites: Array<{ angle: string; opening: string }>;
+  readerName: string;
+  readerModel: string;
+  checkedAt: string;
+}
+
+const BlindReadSchema = z.object({
+  keepReadingScore: z.number().int().min(1).max(10),
+  dropOffQuote: z.string().min(1),
+  dropOffReason: z.string().min(1),
+  missingElements: z.array(z.string().min(1)).max(5).default([]),
+  hookRewrites: z
+    .array(
+      z.object({
+        angle: z.string().min(1),
+        opening: z.string().min(1),
+      }),
+    )
+    .min(2)
+    .max(2),
+});
+
+const BLIND_READ_SYSTEM = `你是一名挑剔、没耐心、正在手机上刷免费试读的路人网文读者。
+**你完全不知道这本书的大纲、设定集和作者苦心——你只看眼前这章正文。**
+请完全站在真实读者“前 300 字不抓我就立刻划走”的视角给出大实话诊断：
+1. keepReadingScore（1–10）：读完开头 300 字和全章，你愿意点“下一章”吗？
+2. dropOffQuote：逐字摘出你**最先想划走/觉得无聊**的那句原文；
+3. dropOffReason：用大白话直说为什么没吸引力（如：先慢吞吞摆道具像监控录像 / 两个人在街头算账没危机感 / 缺情绪债务压迫 / 读者没有信息差期待 / 没有人面临真损失）；
+4. missingElements：对照网文黄金留存要素，点出本章最缺的 2–4 项（如：开场炸弹、对手施压、戏剧讽刺、肉疼代价、主角反杀爽点、悬念钩子）；
+5. hookRewrites：在不改变核心人物和题材的前提下，直接写 **2 版截然不同的“前 250 字强钩子开头”**（直接甩进危机/两难/反常交易/戏剧讽刺正中间，让人一看就停不下来！），腔调保持松弛自然的活人市井味。
+返回严格 JSON。`;
+
+// ---------------------------------------------------------------------------
+// Deterministic Numeric & Timestamp Ledger Extractor (zero AI!)
+// ---------------------------------------------------------------------------
+
+function parseChineseInt(raw: string): number | null {
+  const map: Record<string, number> = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  if (/^\d+$/.test(raw)) return Number(raw);
+  if (raw === "十") return 10;
+  let total = 0;
+  let curr = 0;
+  for (const ch of raw) {
+    if (ch in map) {
+      curr = map[ch]!;
+    } else if (ch === "十") {
+      total += (curr || 1) * 10;
+      curr = 0;
+    } else if (ch === "百") {
+      total += (curr || 1) * 100;
+      curr = 0;
+    } else if (ch === "千") {
+      total += (curr || 1) * 1000;
+      curr = 0;
+    } else if (ch === "万") {
+      total = (total + (curr || 1)) * 10000;
+      curr = 0;
+    }
+  }
+  const val = total + curr;
+  return val > 0 ? val : null;
+}
+
+export function extractNumericLedger(text: string): string {
+  const times: Array<{ label: string; mins: number }> = [];
+  const timeSeen = new Set<string>();
+
+  // Match 9:50 / 10:20
+  for (const m of text.matchAll(/\b(\d{1,2})[:：](\d{2})\b/g)) {
+    const h = Number(m[1]);
+    const mm = Number(m[2]);
+    if (h >= 0 && h <= 23 && mm >= 0 && mm <= 59) {
+      const label = `${h}:${String(mm).padStart(2, "0")}`;
+      if (!timeSeen.has(label)) {
+        timeSeen.add(label);
+        times.push({ label, mins: h * 60 + mm });
+      }
+    }
+  }
+
+  // Match 中文时间：九点五十 / 十点零五 / 十点五十二 / 十点半 (longest branch FIRST!)
+  for (const m of text.matchAll(/([零一二两三四五六七八九十]{1,3})点(半|整|[一二三四五]?十[一二三四五六七八九]?|零[一二三四五六七八九]|[一二三四五六七八九])/g)) {
+    const h = parseChineseInt(m[1]!);
+    let mm = 0;
+    if (m[2] === "半") mm = 30;
+    else if (m[2] === "整") mm = 0;
+    else mm = parseChineseInt(m[2]!.replace(/^零/, "")) ?? -1;
+    if (h !== null && h >= 0 && h <= 23 && mm >= 0 && mm <= 59) {
+      const label = `${h}:${String(mm).padStart(2, "0")}（${m[0]}）`;
+      const key = `${h}:${String(mm).padStart(2, "0")}`;
+      if (!timeSeen.has(key)) {
+        timeSeen.add(key);
+        times.push({ label, mins: h * 60 + mm });
+      }
+    }
+  }
+
+  times.sort((a, b) => a.mins - b.mins);
+  const deltaLines: string[] = [];
+  for (let i = 0; i < times.length; i++) {
+    for (let j = i + 1; j < Math.min(times.length, i + 4); j++) {
+      const d = times[j]!.mins - times[i]!.mins;
+      if (d > 0 && d <= 180) {
+        deltaLines.push(`  · ${times[i]!.label} → ${times[j]!.label} 真实相差 = ${d} 分钟`);
+      }
+    }
+  }
+
+  const moneySnippets = new Set<string>();
+  for (const m of text.matchAll(/(?:[^，。！？；\n]{0,6}(?:\d{2,6}|[一二两三四五六七八九十百千万]{1,5})(?:块|元|万|千|百)?(?:定金|余下|排|费|加|共|转)?[^，。！？；\n]{0,4})/g)) {
+    const s = m[0].trim();
+    if (/(?:百|千|万|元|块|\d{2,})/.test(s) && !/(?:分钟|点|秒|年|月|天|号|楼|区|章|张|部|根|个|步|回|次|句|级|米|平)/.test(s)) {
+      if (s.length >= 2 && s.length <= 20) moneySnippets.add(s);
+    }
+  }
+
+  const parts: string[] = [];
+  if (times.length > 0) {
+    parts.push(`【程序自动提取的时间点与真实差值（绝对精确，请直接照此核对）】\n- 出现时间：${times.map((t) => t.label).join("、")}\n${deltaLines.slice(0, 14).join("\n")}`);
+  }
+  if (moneySnippets.size > 0) {
+    parts.push(`【程序自动提取的疑似金额句（请逐条交叉核对前后是否打架）】\n- ${Array.from(moneySnippets).slice(0, 24).join("\n- ")}`);
+  }
+  return parts.join("\n\n");
+}
 
 const HUMANIZE_SYSTEM = `你是专门把工整 AI 稿重写成“真人口吻连载正文”的定稿老作者。
 核心任务：在不丢失任何关键事实、人物关系、时间线、金额和冲突转折的前提下，彻底打散原本均匀对称的AI句式节奏，用活人的语气、参差的长短句、贴身的主角思绪和自然略糙的对话重新讲一遍这章故事。
@@ -933,11 +1070,13 @@ export async function auditChapterFacts(
     ? `【核心设定参考】卖点：${c.hook}｜主角弱点/代价：${c.protagonist_flaw}`
     : "";
 
+  const ledger = extractNumericLedger(text);
   const userPrompt = [
     `书名：《${detail.book.title}》 第 ${chapter.chapter_no} 章《${chapter.title}》`,
     setup,
-    `\n【正文（请逐字核查人物指代、时间相减、金额加总、现实常识与重复台词）】\n${text.slice(0, 14000)}`,
-    `\n返回严格 JSON。`,
+    ledger ? `\n${ledger}` : "",
+    `\n【正文（请结合上方程序硬账逐字核查人物指代、时间相减、金额前后一致性、错别字与重复台词）】\n${text.slice(0, 14000)}`,
+    `\n返回严格 JSON（务必先填写 checkedLedger 列出你核对过的每笔账和时间差，再填 issues）。`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -958,6 +1097,7 @@ export async function auditChapterFacts(
   return {
     score: res.data.score,
     summary: res.data.summary,
+    ...(res.data.checkedLedger ? { checkedLedger: res.data.checkedLedger } : {}),
     issues: (res.data.issues ?? []).map((it) => ({
       ...it,
       severity: it.severity ?? "medium",
@@ -1039,5 +1179,50 @@ export async function applyChapterFixes(
     patches: appliedPatches,
     providerName: res.providerName,
     model: res.model,
+  };
+}
+
+/**
+ * Blind-Read Simulator (from docs/网文深层机制与AI融合架构.md):
+ * Strictly blinds out contract, outline, and worldbuilding notes —
+ * reads ONLY the raw chapter prose as an impatient reader scrolling free chapters!
+ */
+export async function blindReadChapter(
+  store: LibraryStore,
+  provider: ModelProvider,
+  slug: string,
+  chapterId: string,
+): Promise<BlindReadReport> {
+  const detail = store.getBookDetail(slug);
+  if (!detail) throw new Error(`Book not found: ${slug}`);
+  const chapter = detail.chapters.find((c) => c.id === chapterId);
+  if (!chapter) throw new Error(`Chapter not found: ${chapterId}`);
+  const text = chapter.content.trim();
+  if (text.length < 80) {
+    throw new Error("本章正文太短，至少先写 80 字再做盲读体检。");
+  }
+
+  const res = await callStructured(
+    provider,
+    BLIND_READ_SYSTEM,
+    `请以没耐心的手机路人读者视角盲读这章正文（不看任何大纲设定）：\n\n${text.slice(0, 12000)}\n\n返回严格 JSON：{"keepReadingScore":1-10,"dropOffQuote":"最先想划走的原句","dropOffReason":"大白话原因","missingElements":["..."],"hookRewrites":[{"angle":"视角名","opening":"前250字强钩子新开头"},{"angle":"...","opening":"..."}]}`,
+    BlindReadSchema,
+    {
+      temperature: 0.72,
+      maxTokens: 12288,
+      timeoutMs: 120_000,
+      label: `M2 路人盲读与强钩子急救（第 ${chapter.chapter_no} 章）`,
+    },
+  );
+
+  return {
+    keepReadingScore: res.data.keepReadingScore,
+    dropOffQuote: res.data.dropOffQuote,
+    dropOffReason: res.data.dropOffReason,
+    missingElements: res.data.missingElements ?? [],
+    hookRewrites: res.data.hookRewrites,
+    readerName: res.providerName,
+    readerModel: res.model,
+    checkedAt: new Date().toISOString(),
   };
 }
