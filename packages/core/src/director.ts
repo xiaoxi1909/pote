@@ -121,14 +121,51 @@ const SKELETON_SYSTEM = `你是注重现场感、因果严密与人物算计的�
 - 章末落在具体变化或新悬念上，让人想立刻点下一章。
 直接输出正文纯文本（可用自然段分隔，不要输出标题、说明或 Markdown 修饰）。`;
 
-const POLISH_SYSTEM = `你是审美挑剔的文学与网文精修编辑。
-你会收到一章已经搭好骨架的初稿，请做**第二遍镜头级润色**：
-- 保住原稿里所有人物、时间、金额、事实、情节转折和章末钩子，一个关键数字都不要改动；
-- 把说明式旁白改成看得见的动作、物件、声响和微表情；
-- 把生硬对白改得更像真人在利益博弈里说话（短句、留半句、抢话头、避实就虚）；
-- 删掉冗余过渡和空洞抒情，让节奏干净利落、读起来有呼吸感；
-- 保持篇幅充实（约 2,200–3,400 字）。
-直接输出润色后的完整正文纯文本，不要输出解释或备注。`;
+const POLISH_SYSTEM = `你是写惯了市井现实与网文连载的老练作者，正在把一份太工整、太像分镜脚本的初稿改成**真正有活人呼吸感的小说正文**：
+- 保住原稿里所有人物、时间、金额、事实、情节转折和章末钩子，关键数字前后一致；
+- **换掉机械摄像机视角，贴着主角脑子写**：多带一点主角自己的小算盘、行业里顺手冒出来的经验、干瘪的自嘲或偏心判断；普通动作顺手带过，不用把每句话都配成特写镜头；
+- **拉大长短句落差**：敢写一口气五六十个字带逗号连下去的碎嘴叙述，也敢紧接着甩一句两三个字的短口语；打破工整对仗和齐整的短段节拍；
+- **把对话写回真实活人**：人说话会绕弯、打断、重复半句、嫌贵嘟囔、算错零头、话没说完先低头看微信；把刻意提炼成海报标语式的“金句”拆回随口的家常交代或利益盘算；
+- **保留合理的毛糙与留白**：过场该跳就跳，比喻能不用就省掉，让段落长短自然参差、读起来像一个活人连载作者半夜坐在电脑前顺手码出来的。
+直接输出改写后的完整正文纯文本，不要输出解释或备注。`;
+
+export const VOICE_PRESETS = {
+  street_dry: {
+    label: "市井冷幽默",
+    desc: "带主角小算盘、干瘪自嘲和地方生活气，像老江湖在茶馆顺嘴讲事",
+    prompt:
+      "叙述者带点混迹社会多年的冷幽默和小市民精明，顺手会把人情世故折算成油钱、烟钱、房租和工时；语气松弛略糙，少端着，像熟人抽着烟给你讲昨天碰见的奇葩单子。",
+  },
+  plain_spoken: {
+    label: "口语大白话",
+    desc: "最像真人码字的松弛口语，句子有长有短、零文艺腔",
+    prompt:
+      "用最直白自然的日常口语讲故事，多用普通动词和连贯长句把事串起来，夹着偶尔的短停顿；像平时发朋友圈长文或跟朋友吐槽那样顺口，完全卸掉作文感和朗诵感。",
+  },
+  crisp_fast: {
+    label: "干脆快节奏",
+    desc: "省掉铺垫和多余动作描写，直接推进利益冲突和翻脸",
+    prompt:
+      "大幅压掉零碎修饰和过渡动作，只留推动局面变化的信息、报价和直接交锋；段落长短跳脱，情绪藏在算账和决定里，该切场直接切。",
+  },
+} as const;
+
+export type VoicePresetKey = keyof typeof VOICE_PRESETS;
+
+export interface HumanizeResult {
+  chapter: ChapterRow;
+  original: string;
+  humanized: string;
+  wordCount: number;
+  voice: VoicePresetKey;
+  providerName: string;
+  model: string;
+}
+
+const HUMANIZE_SYSTEM = `你是专门把工整 AI 稿重写成“真人口吻连载正文”的定稿老作者。
+核心任务：在不丢失任何关键事实、人物关系、时间线、金额和冲突转折的前提下，彻底打散原本均匀对称的AI句式节奏，用活人的语气、参差的长短句、贴身的主角思绪和自然略糙的对话重新讲一遍这章故事。
+如果提供了【作者个人文风样板】，优先模仿样板的：段落长短分布、句号/逗号节奏、叙述口吻、用词习惯和幽默感（只学写法与节奏，不要搬样板里的情节或人名）。
+直接输出重写后的完整正文纯文本，不要输出标题、解释或备注。`;
 
 const REWRITE_SYSTEM = `你是只动手术刀、绝不乱改未选中文字的局部重写编辑。
 你会收到：上文语境、**待重写片段**、下文语境、以及作者的吐槽/改法要求。
@@ -558,6 +595,82 @@ export async function extractChapterBookkeeping(
   return {
     summary,
     candidates,
+    providerName: res.providerName,
+    model: res.model,
+  };
+}
+
+export async function humanizeChapter(
+  store: LibraryStore,
+  provider: ModelProvider,
+  slug: string,
+  chapterId: string,
+  options: {
+    voice?: VoicePresetKey;
+    styleSample?: string;
+    authorNote?: string;
+  } = {},
+): Promise<HumanizeResult> {
+  const detail = store.getBookDetail(slug);
+  if (!detail) throw new Error(`Book not found: ${slug}`);
+  const chapter = detail.chapters.find((c) => c.id === chapterId);
+  if (!chapter) throw new Error(`Chapter not found: ${chapterId}`);
+  const original = chapter.content.trim();
+  if (original.length < 100) {
+    throw new Error("本章正文太短，至少先写或生成 100 字再做换人味润色。");
+  }
+
+  const voiceKey: VoicePresetKey = options.voice && options.voice in VOICE_PRESETS
+    ? options.voice
+    : "street_dry";
+  const preset = VOICE_PRESETS[voiceKey];
+  const styleSample = options.styleSample?.trim() ?? "";
+
+  const userPrompt = [
+    `书名：《${detail.book.title}》 第 ${chapter.chapter_no} 章《${chapter.title}》`,
+    `\n【目标腔调：${preset.label}】\n${preset.prompt}`,
+    styleSample
+      ? `\n【作者个人文风样板（只学句式长度、标点节奏与口吻，不要抄内容）】\n${styleSample.slice(0, 1800)}`
+      : "",
+    options.authorNote?.trim() ? `\n【作者额外要求】\n${options.authorNote.trim()}` : "",
+    `\n【待重写的初稿（保住全部事实、时间线、金额与情节转折，打散工整短句和对称排比）】\n${original}`,
+    `\n请用活人连载作者的语气重写整章，让长短句错落、对话自然带点毛糙、多点主角心里的实在算盘。直接输出正文。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const res = await callChat(
+    provider,
+    [
+      { role: "system", content: HUMANIZE_SYSTEM },
+      { role: "user", content: userPrompt },
+    ],
+    {
+      temperature: 0.92,
+      maxTokens: 12288,
+      timeoutMs: 150_000,
+      label: `M2 换人味重写（${preset.label} · 第 ${chapter.chapter_no} 章）`,
+    },
+  );
+
+  const humanized = res.text.trim();
+  if (humanized.length < 120) {
+    throw new Error("换人味重写返回内容过短，未覆盖原稿。");
+  }
+
+  const saved = store.saveChapter(slug, chapter.id, {
+    title: chapter.title,
+    content: humanized,
+    expectedRev: chapter.rev,
+    source: "ai_apply",
+  });
+
+  return {
+    chapter: saved.chapter,
+    original,
+    humanized,
+    wordCount: saved.chapter.word_count,
+    voice: voiceKey,
     providerName: res.providerName,
     model: res.model,
   };

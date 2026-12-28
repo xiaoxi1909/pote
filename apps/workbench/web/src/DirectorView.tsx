@@ -126,10 +126,22 @@ export function DirectorView(props: DirectorViewProps) {
   const [bookkeeping, setBookkeeping] = useState(false);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
+  // Humanize / voice rhythm rewrite
+  const [voice, setVoice] = useState<"street_dry" | "plain_spoken" | "crisp_fast">("street_dry");
+  const [styleSample, setStyleSample] = useState(() => {
+    try {
+      return localStorage.getItem("novelos.styleSample") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [showSampleBox, setShowSampleBox] = useState(false);
+  const [humanizing, setHumanizing] = useState(false);
+
   useEffect(() => {
-    const anyBusy = loadingDirs || drafting || rewriting || bookkeeping;
+    const anyBusy = loadingDirs || drafting || rewriting || bookkeeping || humanizing;
     onBusyChange?.(anyBusy);
-  }, [loadingDirs, drafting, rewriting, bookkeeping, onBusyChange]);
+  }, [loadingDirs, drafting, rewriting, bookkeeping, humanizing, onBusyChange]);
 
   // Sync outline fields when switching chapter
   useEffect(() => {
@@ -371,6 +383,49 @@ export function DirectorView(props: DirectorViewProps) {
       onNotify((err as Error).message, "error");
     } finally {
       setBookkeeping(false);
+      onTraceRefresh();
+    }
+  };
+
+  const handleHumanize = async () => {
+    if (!selectedSlug || !activeChapter) return;
+    if (chapterContent.trim().length < 100) {
+      onNotify("正文至少先写 100 字再做换人味重写", "error");
+      return;
+    }
+    try {
+      localStorage.setItem("novelos.styleSample", styleSample);
+    } catch {
+      // ignore storage errors
+    }
+    setHumanizing(true);
+    try {
+      if (dirty) onSaveChapter();
+      const res = await fetch("/api/director/humanize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: selectedSlug,
+          chapterId: activeChapter.id,
+          voice,
+          styleSample: styleSample.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        detail?: BookDetail;
+        books?: BookSummary[];
+        wordCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.detail) throw new Error(data.error ?? "换人味重写失败");
+      onDetailUpdated(data.detail, data.books);
+      const updated = data.detail.chapters.find((c) => c.id === activeChapter.id);
+      if (updated) onSelectChapter(updated);
+      onNotify(`已按选定腔调重写整章（${data.wordCount ?? 0} 字），原版本已保留`);
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setHumanizing(false);
       onTraceRefresh();
     }
   };
@@ -877,6 +932,65 @@ export function DirectorView(props: DirectorViewProps) {
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Step 3.5: Humanize / Voice Cadence Rewrite */}
+            <div
+              style={{
+                border: "1px solid var(--border)",
+                borderRadius: 12,
+                padding: 12,
+                background: "var(--surface)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                <div className="control-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: 13 }}>换人味腔调</strong>
+                  {(
+                    [
+                      ["street_dry", "市井冷幽默"],
+                      ["plain_spoken", "口语大白话"],
+                      ["crisp_fast", "干脆快节奏"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      className={`btn btn-sm ${voice === key ? "btn-primary" : ""}`}
+                      onClick={() => setVoice(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => setShowSampleBox((v) => !v)}
+                  >
+                    {showSampleBox ? "收起文风样板" : styleSample.trim() ? "已填文风样板 ✓" : "+ 贴我的文风样板"}
+                  </button>
+                </div>
+                <button
+                  className="btn btn-sm btn-sage"
+                  disabled={humanizing}
+                  onClick={() => void handleHumanize()}
+                >
+                  {humanizing ? "换腔调重写中…" : "去工整感 · 换人味重写"}
+                </button>
+              </div>
+              {showSampleBox && (
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 86, fontSize: 12.5, lineHeight: 1.6 }}
+                  placeholder="可选：贴 1–3 段你自己写过或最顺眼的文字（只学长短句节奏、标点和口吻，不搬情节），自动记在本机浏览器里。"
+                  value={styleSample}
+                  onChange={(e) => setStyleSample(e.target.value)}
+                />
+              )}
+              <div className="muted-note">
+                打散“短句对仗 + 微动作特写节拍器”，改成有主角算盘、长短句错落、带口语毛糙感的连载正文（保留原版本 rev）。
+              </div>
             </div>
 
             {/* Step 4: End-of-Chapter Silent Bookkeeping */}

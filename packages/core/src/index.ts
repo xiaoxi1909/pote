@@ -143,9 +143,11 @@ export type {
 } from "./refract.js";
 
 export {
+  VOICE_PRESETS,
   buildChapterContext,
   draftChapterTwoPass,
   extractChapterBookkeeping,
+  humanizeChapter,
   rewriteSelection,
   suggestChapterDirections,
 } from "./director.js";
@@ -153,8 +155,10 @@ export type {
   BookkeepResult,
   ChapterDirection,
   DirectorContextBundle,
+  HumanizeResult,
   RewriteSelectionResult,
   TwoPassDraftResult,
+  VoicePresetKey,
 } from "./director.js";
 
 export const CORE_VERSION = "0.2.0-m1";

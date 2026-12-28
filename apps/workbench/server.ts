@@ -15,6 +15,7 @@ import {
   generateSparks,
   getProviderForRole,
   growSparkSeed,
+  humanizeChapter,
   isProviderConfigured,
   listAiTraces,
   loadModelsConfig,
@@ -717,6 +718,34 @@ async function handleApi(
       return true;
     }
     const result = await extractChapterBookkeeping(store, provider, body.slug, body.chapterId);
+    sendJson(res, 200, {
+      ...result,
+      detail: store.getBookDetail(body.slug),
+      books: store.listBooks(),
+    });
+    return true;
+  }
+
+  // M2 本章导演台: humanize chapter voice (break uniform AI rhythm + optional author style sample)
+  if (method === "POST" && pathname === "/api/director/humanize") {
+    const body = await readJsonBody<{
+      slug: string;
+      chapterId: string;
+      voice?: "street_dry" | "plain_spoken" | "crisp_fast";
+      styleSample?: string;
+      authorNote?: string;
+    }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "draft") ?? getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先在「模型设置」中配置并启用模型 API Key" });
+      return true;
+    }
+    const result = await humanizeChapter(store, provider, body.slug, body.chapterId, {
+      ...(body.voice ? { voice: body.voice } : {}),
+      ...(body.styleSample ? { styleSample: body.styleSample } : {}),
+      ...(body.authorNote ? { authorNote: body.authorNote } : {}),
+    });
     sendJson(res, 200, {
       ...result,
       detail: store.getBookDetail(body.slug),
