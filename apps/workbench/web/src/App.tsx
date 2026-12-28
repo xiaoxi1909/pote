@@ -312,8 +312,11 @@ export function App() {
     }
   };
 
-  const selectChapter = (chapterId: string) => {
-    const ch = activeBook?.chapters.find((c) => c.id === chapterId);
+  const selectChapter = (chapterOrId: string | BookDetail["chapters"][number]) => {
+    const ch =
+      typeof chapterOrId === "string"
+        ? activeBook?.chapters.find((c) => c.id === chapterOrId)
+        : chapterOrId;
     if (!ch) return;
     setActiveChapterId(ch.id);
     setEditTitle(ch.title);
@@ -1974,7 +1977,7 @@ export function App() {
             onNewBookGenreChange={setNewBookGenre}
             onCreateBook={() => void handleCreateBook()}
             onOpenBook={(slug) => void selectBook(slug)}
-            onSelectChapter={(ch) => selectChapter(ch.id)}
+            onSelectChapter={(ch) => selectChapter(ch)}
             onChapterTitleChange={(v) => {
               setEditTitle(v);
               setDirty(true);

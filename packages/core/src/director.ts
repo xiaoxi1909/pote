@@ -520,9 +520,10 @@ export async function draftChapterTwoPass(
   }
 
   const nextTitle = options.planOverride?.title?.trim() || chapter.title;
+  const formatted = formatNovelParagraphs(polished);
   const savedResult = store.saveChapter(slug, chapter.id, {
     title: nextTitle,
-    content: polished,
+    content: formatted,
     expectedRev: chapter.rev,
     source: "ai_apply",
   });
@@ -547,7 +548,7 @@ export async function draftChapterTwoPass(
   return {
     chapter: saved,
     skeleton,
-    polished,
+    polished: formatted,
     wordCount: saved.word_count,
     providerName: pass1.providerName,
     model: pass1.model,
@@ -692,6 +693,74 @@ export interface ProseRhythmReport {
   cadenceHint: string;
 }
 
+export interface AppliedFixItem {
+  original: string;
+  replacement: string;
+  applied: boolean;
+}
+
+export interface ApplyFixesResult {
+  chapter: ChapterRow;
+  appliedCount: number;
+  patches: AppliedFixItem[];
+  providerName: string;
+  model: string;
+}
+
+const ApplyFixesSchema = z.object({
+  patches: z
+    .array(
+      z.object({
+        original: z.string().min(1),
+        replacement: z.string(),
+      }),
+    )
+    .min(1)
+    .max(10),
+});
+
+const APPLY_FIXES_SYSTEM = `你是只做外科手术式精准替换的校对编辑。
+你会收到原文和需要修正的问题清单（含问题说明和改法建议）。
+铁律：
+1. **不要重写整章，不要改动任何无关句子**，只返回需要改的那 1–2 句精确原话（original）与改后的句子（replacement）；
+2. \`original\` 必须是原文里**逐字精确存在**的子串（建议带够上下文以保证唯一匹配）；
+3. \`replacement\` 的语气、人称和口语感必须和前后句严丝合缝，不要冒出解释腔或书面腔。
+返回严格 JSON：{"patches":[{"original":"原文精确子串","replacement":"修改后子串"}]}。`;
+
+/**
+ * Clean web-novel paragraph & dialogue formatting (pure deterministic, zero AI).
+ * - Preserves deliberate blank lines and paragraph breaks.
+ * - Splits glued multi-turn dialogue cleanly onto separate paragraphs so
+ *   characters' lines breathe like a real Chinese web novel.
+ * - Never breaks inside an open quotation mark.
+ */
+export function formatNovelParagraphs(text: string): string {
+  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  if (!normalized) return "";
+
+  const outLines: string[] = [];
+  for (const rawLine of normalized.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // Split ONLY outside quotes:
+    // 1) Closing quote followed immediately by another opening quote: ”“ -> ”\n“
+    // 2) Sentence terminator + closing quote followed by narration/next speaker: ”他... -> ”\n他...
+    // 3) Sentence terminator followed by opening quote starting a new turn: 。“ -> 。\n“
+    const split = line
+      .replace(/”\s*“/g, "”\n“")
+      .replace(/([。！？!?]”)\s*(?=[^\s”’）)])/g, "$1\n")
+      .replace(/([。！？!?])\s*(?=“)/g, "$1\n");
+
+    for (const part of split.split("\n")) {
+      const t = part.trim();
+      if (t) outLines.push(t);
+    }
+  }
+
+  return outLines.join("\n\n");
+}
+
 export function analyzeProseRhythm(text: string): ProseRhythmReport {
   const cleaned = text.trim();
   const sentences = cleaned
@@ -820,7 +889,7 @@ export async function humanizeChapter(
     },
   );
 
-  const humanized = res.text.trim();
+  const humanized = formatNovelParagraphs(res.text.trim());
   if (humanized.length < 120) {
     throw new Error("换人味重写返回内容过短，未覆盖原稿。");
   }
@@ -895,5 +964,79 @@ export async function auditChapterFacts(
     auditorName: res.providerName,
     auditorModel: res.model,
     checkedAt: new Date().toISOString(),
+  };
+}
+
+export async function applyChapterFixes(
+  store: LibraryStore,
+  provider: ModelProvider,
+  slug: string,
+  chapterId: string,
+  issues: ChapterFactIssue[],
+): Promise<ApplyFixesResult> {
+  const detail = store.getBookDetail(slug);
+  if (!detail) throw new Error(`Book not found: ${slug}`);
+  const chapter = detail.chapters.find((c) => c.id === chapterId);
+  if (!chapter) throw new Error(`Chapter not found: ${chapterId}`);
+  if (issues.length === 0) throw new Error("没有需要应用的修改项");
+
+  const issueLines = issues
+    .map(
+      (it, i) =>
+        `${i + 1}. [${it.kind}] 问题：${it.problem}\n   原文参考：「${it.quote}」\n   修改建议：${it.fixHint}`,
+    )
+    .join("\n");
+
+  const userPrompt = [
+    `【当前章节正文】\n${chapter.content}`,
+    `\n【待精准修复的问题清单（只改这几处，绝不动其余文字）】\n${issueLines}`,
+    `\n请返回严格 JSON：{"patches":[{"original":"原文中逐字精确存在的片段","replacement":"修改后片段"}]}`,
+  ].join("\n");
+
+  const res = await callStructured(
+    provider,
+    APPLY_FIXES_SYSTEM,
+    userPrompt,
+    ApplyFixesSchema,
+    {
+      temperature: 0.2,
+      maxTokens: 12288,
+      timeoutMs: 120_000,
+      label: `M2 精准应用体检修复（${issues.length} 条 · 第 ${chapter.chapter_no} 章）`,
+    },
+  );
+
+  let updatedText = chapter.content;
+  let appliedCount = 0;
+  const appliedPatches: AppliedFixItem[] = [];
+
+  for (const p of res.data.patches) {
+    const orig = p.original.trim();
+    if (orig && updatedText.includes(orig)) {
+      updatedText = updatedText.replace(orig, p.replacement);
+      appliedCount += 1;
+      appliedPatches.push({ original: orig, replacement: p.replacement, applied: true });
+    } else {
+      appliedPatches.push({ original: orig, replacement: p.replacement, applied: false });
+    }
+  }
+
+  if (appliedCount === 0) {
+    throw new Error("未能在原文中精确匹配到待替换句子（可能原文刚被手改），请重新体检后再应用。");
+  }
+
+  const saved = store.saveChapter(slug, chapter.id, {
+    title: chapter.title,
+    content: updatedText,
+    expectedRev: chapter.rev,
+    source: "ai_apply",
+  });
+
+  return {
+    chapter: saved.chapter,
+    appliedCount,
+    patches: appliedPatches,
+    providerName: res.providerName,
+    model: res.model,
   };
 }

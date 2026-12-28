@@ -145,15 +145,19 @@ export type {
 export {
   VOICE_PRESETS,
   analyzeProseRhythm,
+  applyChapterFixes,
   auditChapterFacts,
   buildChapterContext,
   draftChapterTwoPass,
   extractChapterBookkeeping,
+  formatNovelParagraphs,
   humanizeChapter,
   rewriteSelection,
   suggestChapterDirections,
 } from "./director.js";
 export type {
+  AppliedFixItem,
+  ApplyFixesResult,
   BookkeepResult,
   ChapterDirection,
   ChapterFactAudit,

@@ -9,6 +9,7 @@ import {
   TABLE_NAMES,
   VOICE_PRESETS,
   analyzeProseRhythm,
+  applyChapterFixes,
   assignSparkAxes,
   auditChapterFacts,
   auditSparkCard,
@@ -20,6 +21,7 @@ import {
   extractChapterBookkeeping,
   extractJsonBlock,
   findNounLeaks,
+  formatNovelParagraphs,
   generateSparks,
   getChatEndpoint,
   getSchemaVersion,
@@ -645,6 +647,15 @@ describe("@novelos/core multi-model config & spark seeds", () => {
           });
         } else if (sys.includes("完整一章正文")) {
           content = "周四上午九点四十，老陈把灰色面包车停进民政局后巷第二个车位。副驾上摊着记满时间戳的便签和两部旧手机。他不急着打电话，先把表翻扣在座垫上。".repeat(20);
+        } else if (sys.includes("外科手术式精准替换")) {
+          content = JSON.stringify({
+            patches: [
+              {
+                original: "口袋里还剩两张打印店的收据。",
+                replacement: "口袋里还剩两张打印店的收据，算算时间只差三十二分钟。",
+              },
+            ],
+          });
         } else if (sys.includes("发稿前最后一道冷眼核查")) {
           content = JSON.stringify({
             score: 7,
@@ -759,6 +770,14 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       const fa = await auditChapterFacts(store, provider, book.slug, ch1.id);
       expect(fa.score).toBe(7);
       expect(fa.issues[0]?.kind).toBe("time_math");
+
+      const fixed = await applyChapterFixes(store, provider, book.slug, ch1.id, fa.issues);
+      expect(fixed.appliedCount).toBe(1);
+      expect(fixed.chapter.content).toContain("只差三十二分钟");
+      expect(fixed.chapter.rev).toBe(4);
+
+      const formatted = formatNovelParagraphs("老陈点点头。“多少钱？”“一千八。”他推过报价单。");
+      expect(formatted).toContain("老陈点点头。\n\n“多少钱？”\n\n“一千八。”\n\n他推过报价单。");
     } finally {
       store.closeAll();
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));

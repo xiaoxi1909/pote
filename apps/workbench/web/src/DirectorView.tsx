@@ -140,6 +140,7 @@ export function DirectorView(props: DirectorViewProps) {
 
   // Pre-publish fact & math cold audit
   const [auditing, setAuditing] = useState(false);
+  const [applyingFixIdx, setApplyingFixIdx] = useState<number | "all" | null>(null);
   const [factAudit, setFactAudit] = useState<{
     score: number;
     summary: string;
@@ -155,9 +156,16 @@ export function DirectorView(props: DirectorViewProps) {
   } | null>(null);
 
   useEffect(() => {
-    const anyBusy = loadingDirs || drafting || rewriting || bookkeeping || humanizing || auditing;
+    const anyBusy =
+      loadingDirs ||
+      drafting ||
+      rewriting ||
+      bookkeeping ||
+      humanizing ||
+      auditing ||
+      applyingFixIdx !== null;
     onBusyChange?.(anyBusy);
-  }, [loadingDirs, drafting, rewriting, bookkeeping, humanizing, auditing, onBusyChange]);
+  }, [loadingDirs, drafting, rewriting, bookkeeping, humanizing, auditing, applyingFixIdx, onBusyChange]);
 
   // Sync outline fields when switching chapter
   useEffect(() => {
@@ -482,6 +490,77 @@ export function DirectorView(props: DirectorViewProps) {
     }
   };
 
+  const handleApplyFixes = async (targetIdx: number | "all") => {
+    if (!selectedSlug || !activeChapter || !factAudit) return;
+    const picked =
+      targetIdx === "all"
+        ? factAudit.issues
+        : factAudit.issues[targetIdx]
+          ? [factAudit.issues[targetIdx]!]
+          : [];
+    if (picked.length === 0) return;
+
+    setApplyingFixIdx(targetIdx);
+    try {
+      if (dirty) onSaveChapter();
+      const res = await fetch("/api/director/apply-fixes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: selectedSlug,
+          chapterId: activeChapter.id,
+          issues: picked,
+        }),
+      });
+      const data = (await res.json()) as {
+        detail?: BookDetail;
+        books?: BookSummary[];
+        appliedCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.detail) throw new Error(data.error ?? "应用修改失败");
+      onDetailUpdated(data.detail, data.books);
+      const updated = data.detail.chapters.find((c) => c.id === activeChapter.id);
+      if (updated) onSelectChapter(updated);
+
+      if (targetIdx === "all") {
+        setFactAudit({ ...factAudit, issues: [] });
+      } else {
+        setFactAudit({
+          ...factAudit,
+          issues: factAudit.issues.filter((_, i) => i !== targetIdx),
+        });
+      }
+      onNotify(`已精准替换 ${data.appliedCount ?? picked.length} 处问题（未动其余正文，已保存新版本）`, "ok");
+    } catch (err) {
+      onNotify((err as Error).message, "error");
+    } finally {
+      setApplyingFixIdx(null);
+      onTraceRefresh();
+    }
+  };
+
+  const handleFormatParagraphs = () => {
+    const raw = chapterContent.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+    if (!raw) return;
+    const out: string[] = [];
+    for (const lineRaw of raw.split("\n")) {
+      const line = lineRaw.trim();
+      if (!line) continue;
+      const split = line
+        .replace(/”\s*“/g, "”\n“")
+        .replace(/([。！？!?]”)\s*(?=[^\s”’）)])/g, "$1\n")
+        .replace(/([。！？!?])\s*(?=“)/g, "$1\n");
+      for (const p of split.split("\n")) {
+        const t = p.trim();
+        if (t) out.push(t);
+      }
+    }
+    const formatted = out.join("\n\n");
+    onChapterContentChange(formatted);
+    onNotify(`已自动整理对话与段落换行（共 ${out.length} 段），记得点「保存正文」`, "ok");
+  };
+
   const handleResolveCandidate = async (candidateId: string, decision: "accepted" | "rejected") => {
     if (!selectedSlug) return;
     setResolvingId(candidateId);
@@ -726,6 +805,9 @@ export function DirectorView(props: DirectorViewProps) {
                 <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
                   {wordCount} 字 · rev {activeChapter.rev} {dirty ? "· 未保存" : "· 已落盘"}
                 </span>
+                <button className="btn btn-sm" onClick={handleFormatParagraphs} title="自动拆开粘连对话、按段落留出空行">
+                  一键排版换行
+                </button>
                 <button className="btn btn-primary btn-sm" disabled={saving} onClick={onSaveChapter}>
                   {saving ? "保存中…" : "保存正文"}
                 </button>
@@ -1119,9 +1201,20 @@ export function DirectorView(props: DirectorViewProps) {
                       事实/算术体检（{factAudit.auditorName} · {factAudit.score}/10）：
                       <span style={{ fontWeight: 400 }}>{factAudit.summary}</span>
                     </strong>
-                    <button className="btn btn-sm btn-ghost" onClick={() => setFactAudit(null)}>
-                      收起
-                    </button>
+                    <div className="control-row" style={{ gap: 6 }}>
+                      {factAudit.issues.length > 0 && (
+                        <button
+                          className="btn btn-primary btn-sm"
+                          disabled={applyingFixIdx !== null}
+                          onClick={() => void handleApplyFixes("all")}
+                        >
+                          {applyingFixIdx === "all" ? "精准修复中…" : `一键修复全部 (${factAudit.issues.length})`}
+                        </button>
+                      )}
+                      <button className="btn btn-sm btn-ghost" onClick={() => setFactAudit(null)}>
+                        收起
+                      </button>
+                    </div>
                   </div>
                   {factAudit.issues.length === 0 ? (
                     <div style={{ color: "#2d6a4f" }}>未发现明显的人物裂变、算术错误或现实穿帮，可直接发稿或记账。</div>
@@ -1145,11 +1238,20 @@ export function DirectorView(props: DirectorViewProps) {
                             lineHeight: 1.5,
                           }}
                         >
-                          <div>
-                            <span className="badge" style={{ marginRight: 6 }}>
-                              {labelMap[it.kind] ?? it.kind}
-                            </span>
-                            <strong>{it.problem}</strong>
+                          <div className="row-between" style={{ gap: 8, alignItems: "flex-start" }}>
+                            <div>
+                              <span className="badge" style={{ marginRight: 6 }}>
+                                {labelMap[it.kind] ?? it.kind}
+                              </span>
+                              <strong>{it.problem}</strong>
+                            </div>
+                            <button
+                              className="btn btn-sm btn-sage"
+                              disabled={applyingFixIdx !== null}
+                              onClick={() => void handleApplyFixes(idx)}
+                            >
+                              {applyingFixIdx === idx ? "修复中…" : "应用这一条"}
+                            </button>
                           </div>
                           <div style={{ color: "var(--ink-soft)", marginTop: 2 }}>
                             原文：「{it.quote}」

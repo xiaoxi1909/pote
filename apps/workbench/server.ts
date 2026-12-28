@@ -5,6 +5,7 @@ import {
   ENTRY_MODE_META,
   LibraryStore,
   PROVIDER_PRESETS,
+  applyChapterFixes,
   auditChapterFacts,
   auditSparkCard,
   clearAiTraces,
@@ -699,6 +700,34 @@ async function handleApi(
     }
     const audit = await auditChapterFacts(store, provider, body.slug, body.chapterId);
     sendJson(res, 200, { audit });
+    return true;
+  }
+
+  // M2 本章导演台: surgically apply selected fact-audit fixes (without regenerating whole chapter!)
+  if (method === "POST" && pathname === "/api/director/apply-fixes") {
+    const body = await readJsonBody<{
+      slug: string;
+      chapterId: string;
+      issues: Array<{
+        kind: "entity_split" | "time_math" | "money_math" | "realism_break" | "dialogue_repeat";
+        severity: "high" | "medium" | "low";
+        quote: string;
+        problem: string;
+        fixHint: string;
+      }>;
+    }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "draft") ?? getProviderForRole(models, "critic") ?? getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先在「模型设置」中配置并启用模型 API Key" });
+      return true;
+    }
+    const result = await applyChapterFixes(store, provider, body.slug, body.chapterId, body.issues ?? []);
+    sendJson(res, 200, {
+      ...result,
+      detail: store.getBookDetail(body.slug),
+      books: store.listBooks(),
+    });
     return true;
   }
 
