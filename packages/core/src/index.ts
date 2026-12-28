@@ -80,21 +80,38 @@ export type {
 } from "./ai.js";
 
 export {
+  ARENA_AXES,
+  COST_AXES,
+  DRIVER_AXES,
+  ESCALATION_AXES,
   LaunchPackSchema,
   SEED_EMOTIONS,
   SEED_ROLES,
   SEED_RULES,
+  SparkAuditIssueSchema,
+  SparkAuditSchema,
   SparkBatchSchema,
   SparkItemSchema,
+  SparkKernelBatchSchema,
+  SparkKernelSchema,
+  assignSparkAxes,
+  auditSparkCard,
   cleanTitle,
   createBookFromSpark,
   generateAiSeeds,
   generateSparks,
   mixSparks,
+  repairSparkCard,
   rollSeeds,
   saveLaunchPackToStore,
 } from "./spark.js";
-export type { SeedTriple, SparkCard, SparkRaceResult } from "./spark.js";
+export type {
+  SeedTriple,
+  SparkAudit,
+  SparkAxes,
+  SparkCard,
+  SparkRaceResult,
+} from "./spark.js";
 
 export const CORE_VERSION = "0.2.0-m1";
 

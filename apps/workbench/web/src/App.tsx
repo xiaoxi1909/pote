@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  browserAuditSpark,
   browserBuildLaunchPack,
   browserGenerateAiSeeds,
   browserGenerateSparks,
   browserMixSparks,
+  browserRepairSpark,
   browserTestProvider,
   getEffectiveBrowserKey,
   loadBrowserDirectMode,
@@ -20,6 +22,7 @@ import {
   type PublicModelProvider,
   type PublicModelsConfig,
   type SeedTriple,
+  type SparkAudit,
   type SparkCard,
 } from "./types";
 
@@ -29,7 +32,15 @@ const ROLE_LABELS: Record<ModelRole, string> = {
   spark: "构思火花 / 开书策划",
   draft: "正文执笔（后续 M2）",
   ledger: "后台记账（后续 M3）",
-  critic: "盲读挑刺（后续 M3）",
+  critic: "独立审稿挑刺（A写B审）",
+};
+
+const AUDIT_KIND_LABELS: Record<string, string> = {
+  logic_contradiction: "前后穿帮",
+  rule_self_break: "设定自打脸",
+  payoff_mismatch: "爽点脱节/写反",
+  cliche_echo: "撞梗/同质",
+  arc_dead_end: "长线乏力",
 };
 
 const ENTITY_KIND_LABELS: Record<string, string> = {
@@ -64,7 +75,11 @@ export function App() {
   const [locked, setLocked] = useState<Partial<Record<keyof SeedTriple, boolean>>>({});
   const [moodHint, setMoodHint] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [realSlice, setRealSlice] = useState("");
   const [sparks, setSparks] = useState<SparkCard[]>([]);
+  const [auditingIds, setAuditingIds] = useState<Record<string, boolean>>({});
+  const [repairingIds, setRepairingIds] = useState<Record<string, boolean>>({});
+  const [batchAuditing, setBatchAuditing] = useState(false);
   const [currentRaceId, setCurrentRaceId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [blindMode, setBlindMode] = useState(false);
@@ -362,6 +377,8 @@ export function App() {
           })),
           {
             seeds,
+            realSlice,
+            recentCards: sparks,
             mode: effectiveMode,
             moodHint,
             feedback,
@@ -377,6 +394,7 @@ export function App() {
           method: "POST",
           body: JSON.stringify({
             seeds: effectiveMode === "seeded" ? seeds : { role: "", rule: "", emotion: "" },
+            realSlice,
             mode: effectiveMode,
             moodHint,
             feedback,
@@ -407,6 +425,99 @@ export function App() {
       showToast((err as Error).message, "error");
     } finally {
       setSparkBusy(false);
+    }
+  };
+
+  const handleAuditCard = async (card: SparkCard) => {
+    if (!hasReadyModel) {
+      showToast("请先配置至少一家模型 API Key", "error");
+      return;
+    }
+    setAuditingIds((prev) => ({ ...prev, [card.id]: true }));
+    try {
+      let audit: SparkAudit;
+      if (directMode && state) {
+        const critic =
+          configuredProviders.find((p) => p.id === state.models.roles.critic) ??
+          configuredProviders.find((p) => p.id === state.models.roles.spark) ??
+          configuredProviders[0];
+        if (!critic) throw new Error("请先配置至少一家模型 API Key");
+        audit = await browserAuditSpark(
+          critic,
+          getEffectiveBrowserKey(critic, browserKeys),
+          card,
+          sparks,
+        );
+        await api("/api/sparks/update", {
+          method: "POST",
+          body: JSON.stringify({ cardId: card.id, audit }),
+        }).catch(() => {});
+      } else {
+        const res = await api<{ audit: SparkAudit }>("/api/sparks/audit", {
+          method: "POST",
+          body: JSON.stringify({ card, peerCards: sparks.slice(0, 10) }),
+        });
+        audit = res.audit;
+      }
+      setSparks((prev) => prev.map((c) => (c.id === card.id ? { ...c, audit } : c)));
+      showToast(
+        `《${displayTitle(card.title)}》体检完成：${audit.score}/10（${audit.issues.length} 处问题）`,
+        audit.verdict === "pass" ? "ok" : "info",
+      );
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setAuditingIds((prev) => ({ ...prev, [card.id]: false }));
+    }
+  };
+
+  const handleAuditCurrentBatch = async () => {
+    if (currentCards.length === 0 || !hasReadyModel) return;
+    setBatchAuditing(true);
+    try {
+      await Promise.allSettled(currentCards.map((c) => handleAuditCard(c)));
+      showToast("本轮全部火花卡已完成独立冷眼体检", "ok");
+    } finally {
+      setBatchAuditing(false);
+    }
+  };
+
+  const handleRepairCard = async (card: SparkCard) => {
+    if (!hasReadyModel) {
+      showToast("请先配置至少一家模型 API Key", "error");
+      return;
+    }
+    setRepairingIds((prev) => ({ ...prev, [card.id]: true }));
+    try {
+      let patched: SparkCard;
+      if (directMode && state) {
+        const primary =
+          configuredProviders.find((p) => p.id === state.models.roles.spark) ??
+          configuredProviders[0];
+        if (!primary) throw new Error("请先配置至少一家模型 API Key");
+        patched = await browserRepairSpark(
+          primary,
+          getEffectiveBrowserKey(primary, browserKeys),
+          card,
+          feedback,
+        );
+        await api("/api/sparks/update", {
+          method: "POST",
+          body: JSON.stringify({ cardId: card.id, card: patched }),
+        }).catch(() => {});
+      } else {
+        const res = await api<{ card: SparkCard }>("/api/sparks/repair", {
+          method: "POST",
+          body: JSON.stringify({ card, note: feedback }),
+        });
+        patched = res.card;
+      }
+      setSparks((prev) => prev.map((c) => (c.id === card.id ? patched : c)));
+      showToast(`已修补《${displayTitle(patched.title)}》，可再次点「挑刺体检」复核`, "ok");
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setRepairingIds((prev) => ({ ...prev, [card.id]: false }));
     }
   };
 
@@ -864,16 +975,25 @@ export function App() {
                 ))}
               </div>
 
+              <div className="control-row" style={{ marginBottom: 10 }}>
+                <input
+                  className="input grow"
+                  placeholder="可选·真实世界碎片（外源真种子）：丢一条离谱新闻、冷门行规、吵架现场或你刷到的真事，上限拉高一档"
+                  value={realSlice}
+                  onChange={(e) => setRealSlice(e.target.value)}
+                />
+              </div>
+
               <div className="control-row">
                 <input
                   className="input grow"
-                  placeholder="可选：一句口味提示（如：偏悬疑惊悚、别写修仙、想要现代都市强代入）"
+                  placeholder="可选：一句口味提示（如：偏悬疑惊悚、想要现代都市强代入）"
                   value={moodHint}
                   onChange={(e) => setMoodHint(e.target.value)}
                 />
                 <input
                   className="input grow"
-                  placeholder="可选：上轮哪里不好（如：黑话太多、开场像微短剧、两张太像）"
+                  placeholder="可选：上轮修改意见（也会传给「按挑刺修这张」）"
                   value={feedback}
                   onChange={(e) => setFeedback(e.target.value)}
                 />
@@ -883,15 +1003,15 @@ export function App() {
                   onClick={() => void handleGenerateSparks("free")}
                 >
                   {sparkBusy
-                    ? "正在构思…"
+                    ? "两步构思中（发散→扩写）…"
                     : activeRaceCount >= 2
-                      ? `自由盲选赛马（${activeRaceCount} 家并行）`
-                      : "自由盲摇 4 个跨题材脑洞"}
+                      ? `正交盲选赛马（${activeRaceCount} 家并行）`
+                      : "两步盲摇 4 个正交脑洞"}
                 </button>
                 <button
                   className="btn"
                   disabled={sparkBusy || !hasAnySeed}
-                  title={hasAnySeed ? "参考上方填好的种子生成 4 张差异化火花卡" : "先填入或生成至少一条种子再使用"}
+                  title={hasAnySeed ? "参考上方填好的种子生成 4 张正交火花卡" : "先填入或生成至少一条种子再使用"}
                   onClick={() => void handleGenerateSparks("seeded")}
                 >
                   按当前种子撞火花
@@ -957,6 +1077,13 @@ export function App() {
                     )}
                   </div>
                   <div className="control-row" style={{ gap: 8 }}>
+                    <button
+                      className="btn btn-sm"
+                      disabled={batchAuditing || currentCards.length === 0}
+                      onClick={() => void handleAuditCurrentBatch()}
+                    >
+                      {batchAuditing ? "体检中…" : "本轮全部体检"}
+                    </button>
                     {blindMode && (
                       <button className="btn btn-sm" onClick={() => setRevealModels((v) => !v)}>
                         {revealModels ? "重新隐藏模型名" : "揭晓模型来源"}
@@ -978,6 +1105,8 @@ export function App() {
                 <div className="spark-grid">
                   {currentCards.map((card) => {
                     const isMixed = mixSelection.includes(card.id);
+                    const isAuditing = Boolean(auditingIds[card.id]);
+                    const isRepairing = Boolean(repairingIds[card.id]);
                     return (
                       <article
                         key={card.id}
@@ -993,10 +1122,28 @@ export function App() {
                               {(revealModels || !blindMode) && (
                                 <span className="badge sage">{card.providerName}</span>
                               )}
+                              {card.audit && (
+                                <span
+                                  className={`badge ${
+                                    card.audit.verdict === "pass"
+                                      ? "sage"
+                                      : card.audit.verdict === "fix"
+                                        ? "accent"
+                                        : "amber"
+                                  }`}
+                                >
+                                  体检 {card.audit.score}/10
+                                </span>
+                              )}
                               {card.status === "liked" && <span className="badge sage">已立项</span>}
                               {card.status === "rejected" && <span className="badge amber">已毙掉</span>}
                             </div>
                             <h2 className="spark-title">《{displayTitle(card.title)}》</h2>
+                            {card.axes && (
+                              <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 4 }}>
+                                坐标：{card.axes.arena} · {card.axes.driver} · 代价={card.axes.cost} · 长线={card.axes.escalation}
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -1006,8 +1153,46 @@ export function App() {
                         <div className="spark-meta">
                           <div><strong>第 3 章爽点：</strong>{card.ch3Payoff}</div>
                           <div><strong>核心代价：</strong>{card.costAndLimit}</div>
-                          <div><strong>50 章防崩提醒：</strong>{card.ch50DeathTrap}</div>
+                          {card.longArcEngine && (
+                            <div><strong>长线升级线：</strong>{card.longArcEngine}</div>
+                          )}
+                          <div><strong>50 章风险：</strong>{card.ch50DeathTrap}</div>
                         </div>
+
+                        {card.audit && (
+                          <div
+                            style={{
+                              marginTop: 10,
+                              padding: "10px 12px",
+                              borderRadius: 10,
+                              fontSize: 12.5,
+                              lineHeight: 1.55,
+                              background:
+                                card.audit.verdict === "pass"
+                                  ? "var(--sage-soft)"
+                                  : "var(--surface-muted)",
+                              border: "1px solid var(--border)",
+                            }}
+                          >
+                            <div style={{ fontWeight: 600, marginBottom: card.audit.issues.length > 0 ? 6 : 0 }}>
+                              冷眼体检（{card.audit.auditorName} · {card.audit.score}/10）：{card.audit.summary}
+                            </div>
+                            {card.audit.issues.map((it, idx) => (
+                              <div key={idx} style={{ marginTop: 4, color: "var(--ink-soft)" }}>
+                                <span
+                                  className={`badge ${it.severity === "high" ? "accent" : "amber"}`}
+                                  style={{ marginRight: 6 }}
+                                >
+                                  {AUDIT_KIND_LABELS[it.kind] ?? it.kind}
+                                </span>
+                                {it.evidence}
+                                <div style={{ fontSize: 12, color: "var(--ink-faint)", paddingLeft: 6 }}>
+                                  ↳ 建议：{it.fixHint}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
 
                         <div className="spark-actions">
                           <button
@@ -1019,6 +1204,22 @@ export function App() {
                           >
                             就写它 → 一键开书
                           </button>
+                          <button
+                            className="btn btn-sm"
+                            disabled={isAuditing}
+                            onClick={() => void handleAuditCard(card)}
+                          >
+                            {isAuditing ? "体检中…" : card.audit ? "重新体检" : "挑刺体检"}
+                          </button>
+                          {card.audit && card.audit.issues.length > 0 && (
+                            <button
+                              className="btn btn-sm btn-sage"
+                              disabled={isRepairing}
+                              onClick={() => void handleRepairCard(card)}
+                            >
+                              {isRepairing ? "修补中…" : "按挑刺修这张"}
+                            </button>
+                          )}
                           <button
                             className={`btn btn-sm ${isMixed ? "btn-sage" : ""}`}
                             onClick={() => toggleMix(card.id)}
@@ -1032,7 +1233,7 @@ export function App() {
                               setRejectReason("");
                             }}
                           >
-                            太俗了 / 吐槽
+                            吐槽
                           </button>
                         </div>
                       </article>

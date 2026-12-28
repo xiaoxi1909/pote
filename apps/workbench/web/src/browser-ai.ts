@@ -1,6 +1,8 @@
 import type {
   PublicModelProvider,
   SeedTriple,
+  SparkAudit,
+  SparkAxes,
   SparkCard,
 } from "./types";
 
@@ -228,22 +230,77 @@ function cleanTitle(raw: string): string {
     .trim();
 }
 
-const STORY_FIRST_SYSTEM = `你是一位眼光极其挑剔、只认“让人停不下来想翻下一页”的网文总编。
-你最讨厌两种废稿：一种是老掉牙的流水线爽文，另一种是听起来很高级、其实像桌游说明书和财务报告的“伪反套路”。
+const ARENA_AXES = [
+  "现代都市与真实行规",
+  "悬疑异常与封闭空间",
+  "古风市井与江湖庙堂",
+  "仙侠修真与宗门秩序",
+  "近未来科幻与技术伦理",
+  "民俗异闻与乡镇熟人社会",
+  "年代商战与草根翻身",
+  "灾变废土与稀缺生态",
+];
+const COST_AXES = [
+  "钱债与把柄",
+  "名声与立场",
+  "时间与死期窗口",
+  "身体负荷与外伤",
+  "关系决裂与站队",
+  "证据失真与真相",
+  "地盘丢失与规矩",
+  "机会成本与人情",
+];
+const DRIVER_AXES = ["护短保人", "抢利翻身", "洗冤反杀", "以假乱真", "追查到底", "夺权立规"];
+const ESCALATION_AXES = [
+  "身份越级与势力洗牌",
+  "规则漏洞越挖越大",
+  "利益网由小到大反噬",
+  "幕后棋手逐层现身",
+  "代价滚雪球逼出终极二选一",
+  "从保命自救升级为重写秩序",
+];
 
-【硬性禁区】
-1. 禁烂俗套路：叮！系统绑定/签到无敌/属性加点、退婚流/三年之期、戒指老爷爷、末日搬空超市、万物血条提示框、营销号腔（“震惊！”“这一刻所有人都愣住了”“命运齿轮”）。
-2. 禁廉价打脸开场：严禁“啪！砸本子/甩契约 → 满堂哄笑 → 主角笑眯眯递茶赔笑 → 反派嫌弃 → 主角心里暗爽”这种微短剧模板！
-3. 禁说明书与黑话：严禁金融/审计/法律/桌游黑话（资包、授信、合约、底价、损益、封泥编号、裂隙方位、冷却期、触发条件、不叠加、锁死通道）。全部用鲜活大白话讲人话！
-4. 禁中夹英：正文与字段里不要无故混入任何英文单词（如 “I 低头”）。
-5. 禁自带书名号：title 字段只写书名本身，不要加《》。
+function pickLeastUsed(pool: string[], counts: Map<string, number>, excl: Set<string>): string {
+  const usable = pool.filter((x) => !excl.has(x));
+  const list = usable.length > 0 ? [...usable] : [...pool];
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = list[i]!;
+    list[i] = list[j]!;
+    list[j] = t;
+  }
+  list.sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0));
+  return list[0]!;
+}
 
-【好故事火花的唯一标准】
-- hook（一句话卖点）：不超过 45 个字，小学生一眼就懂——到底爽在哪、离谱在哪、或者吓人在哪。
-- opening200（开场第一幕）：150–220 字的具体画面，直接抛一个让人心里一紧的异常、危机或两难选择。
-- ch3Payoff（第 3 章爽点）：写清主角怎么靠狠劲、脑子或真实代价捞到第一口甜头，对手不能是傻子。
-- costAndLimit（核心代价）：只写 1 条最扎心、一眼能懂的代价！
-- ch50DeathTrap（50 章防崩提醒）：大白话点出写长了最容易无聊或崩掉的地方。`;
+function assignBrowserAxes(count: number, recent: SparkCard[]): SparkAxes[] {
+  const ac = new Map<string, number>();
+  const cc = new Map<string, number>();
+  const dc = new Map<string, number>();
+  const ec = new Map<string, number>();
+  for (const r of recent.slice(0, 12)) {
+    if (!r.axes) continue;
+    ac.set(r.axes.arena, (ac.get(r.axes.arena) ?? 0) + 1);
+    cc.set(r.axes.cost, (cc.get(r.axes.cost) ?? 0) + 1);
+    dc.set(r.axes.driver, (dc.get(r.axes.driver) ?? 0) + 1);
+    ec.set(r.axes.escalation, (ec.get(r.axes.escalation) ?? 0) + 1);
+  }
+  const ua = new Set<string>(), uc = new Set<string>(), ud = new Set<string>(), ue = new Set<string>();
+  const out: SparkAxes[] = [];
+  for (let i = 0; i < count; i++) {
+    const arena = pickLeastUsed(ARENA_AXES, ac, ua);
+    const cost = pickLeastUsed(COST_AXES, cc, uc);
+    const driver = pickLeastUsed(DRIVER_AXES, dc, ud);
+    const escalation = pickLeastUsed(ESCALATION_AXES, ec, ue);
+    ua.add(arena); uc.add(cost); ud.add(driver); ue.add(escalation);
+    out.push({ arena, cost, driver, escalation });
+  }
+  return out;
+}
+
+const DIVERGE_SYSTEM = `你是擅长寻找“真实世界摩擦感”的故事策展人。按指定坐标提出干脆、锋利、彼此彻底不同的两句话故事内核，标题不加《》。`;
+const EXPAND_SYSTEM = `你是追求阅读快感、因果严密的网文策划主编。扩写时确保载具/场景/时间线前后一致，第3章爽点紧扣核心机制并兑现真实利益或地位反转，代价严格贴合指定维度，写清 50-100 章的 longArcEngine。`;
+const AUDIT_SYSTEM = `你是冷酷较真的资深网文审稿编辑，只挑 5 类硬伤：logic_contradiction / rule_self_break / payoff_mismatch / cliche_echo / arc_dead_end。每条必须引用原话作为 evidence 并给出 fixHint。`;
 
 export async function browserGenerateAiSeeds(
   provider: PublicModelProvider,
@@ -255,7 +312,7 @@ export async function browserGenerateAiSeeds(
   if (input.locked?.rule?.trim()) kept.push(`- 保留异变/规则：${input.locked.rule.trim()}`);
   if (input.locked?.emotion?.trim()) kept.push(`- 保留情绪/爽感：${input.locked.emotion.trim()}`);
   const userPrompt = [
-    "请现造 1 组新鲜、接地气、一眼就有画面的网文灵感种子（每条 12-30 字大白话，禁黑话，禁宗门做假账/修炉/太平间老梗）：",
+    "请构思 1 组扎根真实行业/人性摩擦、一眼就有画面感和利益张力的创作起点（每条 12-30 字自然大白话）：",
     kept.length > 0 ? `\n【已锁定，请原样保留并反差搭配】\n${kept.join("\n")}` : "",
     input.moodHint?.trim() ? `\n【用户偏好】${input.moodHint.trim()}` : "",
     `\n【品味记忆】\n${input.taste.slice(0, 1200)}`,
@@ -266,7 +323,7 @@ export async function browserGenerateAiSeeds(
   const res = await browserStructured(
     provider,
     apiKey,
-    "你是脑洞奇大、反感套路和黑话的网文策划。只讲人话。",
+    DIVERGE_SYSTEM,
     userPrompt,
     (raw) => {
       const o = raw as Record<string, unknown>;
@@ -301,8 +358,11 @@ function validateSparks(raw: unknown): Array<Omit<SparkCard, "id" | "blindLabel"
       title: cleanTitle(req("title")).slice(0, 40),
       hook: req("hook").slice(0, 220),
       opening200: req("opening200").slice(0, 520),
-      ch3Payoff: req("ch3Payoff").slice(0, 320),
+      ch3Payoff: req("ch3Payoff").slice(0, 340),
       costAndLimit: req("costAndLimit").slice(0, 280),
+      ...(typeof s.longArcEngine === "string" && s.longArcEngine.trim()
+        ? { longArcEngine: s.longArcEngine.trim().slice(0, 320) }
+        : {}),
       ch50DeathTrap: req("ch50DeathTrap").slice(0, 280),
       tags: Array.isArray(s.tags)
         ? s.tags.map((x) => String(x)).filter(Boolean).slice(0, 4)
@@ -320,6 +380,8 @@ export async function browserGenerateSparks(
   providers: Array<{ provider: PublicModelProvider; apiKey: string }>,
   input: {
     seeds: SeedTriple;
+    realSlice?: string;
+    recentCards?: SparkCard[];
     mode?: "free" | "seeded";
     moodHint?: string;
     feedback?: string;
@@ -332,53 +394,98 @@ export async function browserGenerateSparks(
   const raceId = makeId();
   const count = providers.length > 1 ? 2 : 4;
   const blindMode = providers.length > 1;
+  const history = input.recentCards ?? [];
   const hasAnySeed = Boolean(input.seeds.role.trim() || input.seeds.rule.trim() || input.seeds.emotion.trim());
   const useSeeds = (input.mode ?? (hasAnySeed ? "seeded" : "free")) === "seeded" && hasAnySeed;
-
-  const diversityDirective =
-    count >= 4
-      ? `【强制真差异化】这 ${count} 个火花必须彻底是 ${count} 本完全不同的书，覆盖不同题材（如都市现实异变 / 悬疑诡异 / 奇幻仙侠或古风 / 轻喜脑洞或科幻），职业、场景、第一幕动作完全不重合！`
-      : `【强制真差异化】这 ${count} 个火花必须是世界观、职业、开局危机完全不同的故事！`;
-
-  const seedSection = useSeeds
-    ? [
-        `【参考种子（请抓取灵感，但每张卡必须走出不同题材与完全不同的开局危机！）】`,
-        input.seeds.role.trim() ? `- 处境/身份：${input.seeds.role.trim()}` : "",
-        input.seeds.rule.trim() ? `- 异变/限制：${input.seeds.rule.trim()}` : "",
-        input.seeds.emotion.trim() ? `- 情绪/破局：${input.seeds.emotion.trim()}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n")
-    : `【自由盲摇模式】完全不受固定种子束缚！请自由挑选最抓人、最让人上头的题材与切入点。`;
-
-  const userPrompt = [
-    `请一次性构思 ${count} 个让人看完开场第一幕就想追更的原创长篇网文火花。`,
-    diversityDirective,
-    seedSection,
-    input.moodHint?.trim() ? `\n【读者额外口味提示】${input.moodHint.trim()}` : "",
-    input.feedback?.trim() ? `\n【上轮吐槽/重摇要求】${input.feedback.trim()}` : "",
-    `\n【读者长期品味记忆（taste.md）】\n${input.taste.slice(0, 2500)}`,
-    `\n请返回 JSON 对象：{"sparks": [ ...${count} 条 ]}`,
-    `每条包含字段：title(不带《》), hook(≤45字大白话), opening200(具体危机第一幕), ch3Payoff, costAndLimit(1条硬代价), ch50DeathTrap, tags。`,
-  ]
-    .filter(Boolean)
+  const realSlice = input.realSlice?.trim() ?? "";
+  const recentSummary = history
+    .slice(0, 8)
+    .map((c) => `- ${cleanTitle(c.title)}（代价：${c.costAndLimit.slice(0, 28)}）`)
     .join("\n");
 
+  const seedSection = [
+    realSlice ? `【用户投喂的真实世界碎片】\n${realSlice}` : "",
+    useSeeds
+      ? [
+          `【可选参考种子】`,
+          input.seeds.role.trim() ? `- 处境/身份：${input.seeds.role.trim()}` : "",
+          input.seeds.rule.trim() ? `- 异变/机会：${input.seeds.rule.trim()}` : "",
+          input.seeds.emotion.trim() ? `- 情绪/欲望：${input.seeds.emotion.trim()}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : "",
+    input.moodHint?.trim() ? `【读者偏好提示】${input.moodHint.trim()}` : "",
+    input.feedback?.trim() ? `【上轮修改意见】${input.feedback.trim()}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
   const settled = await Promise.allSettled(
-    providers.map(({ provider, apiKey }) =>
-      browserStructured(provider, apiKey, STORY_FIRST_SYSTEM, userPrompt, validateSparks, {
-        temperature: provider.temperature ?? 0.98,
+    providers.map(async ({ provider, apiKey }) => {
+      const axesList = assignBrowserAxes(count, history);
+      const axisLines = axesList
+        .map(
+          (ax, i) =>
+            `[${i}] 舞台：${ax.arena} ｜ 驱动：${ax.driver} ｜ 代价轴：${ax.cost} ｜ 长线轴：${ax.escalation}`,
+        )
+        .join("\n");
+
+      const s1Prompt = [
+        `按下方 ${count} 组正交坐标，各自构思 1 个两句话故事内核：`,
+        axisLines,
+        seedSection ? `\n${seedSection}` : "",
+        recentSummary ? `\n【近两批已写过的方向（本次换全新母题与代价）】\n${recentSummary}` : "",
+        `\n返回 JSON：{"kernels":[{"index":0,"title":"书名不带《》","coreFriction":"两句话核心摩擦","realTexture":"真实行规细节","arcJump":"如何滚成大局"}]}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      const s1 = await browserStructured(
+        provider,
+        apiKey,
+        DIVERGE_SYSTEM,
+        s1Prompt,
+        (raw) => {
+          const obj = raw as { kernels?: Array<Record<string, unknown>> };
+          if (!obj || !Array.isArray(obj.kernels) || obj.kernels.length === 0) {
+            throw new Error("第一阶段缺少 kernels 数组");
+          }
+          return obj.kernels;
+        },
+        { temperature: Math.min(1.05, (provider.temperature ?? 0.98) + 0.05), maxTokens: 6144 },
+      );
+
+      const kernelLines = s1.data
+        .slice(0, count)
+        .map((k, i) => {
+          const ax = axesList[Number(k.index ?? i)] ?? axesList[i] ?? axesList[0]!;
+          return `### 内核 ${i + 1}：${cleanTitle(String(k.title ?? ""))}\n- 坐标：${ax.arena} / ${ax.driver} / 代价=${ax.cost} / 长线=${ax.escalation}\n- 摩擦：${String(k.coreFriction ?? "")}\n- 质感：${String(k.realTexture ?? "")}\n- 升级：${String(k.arcJump ?? "")}`;
+        })
+        .join("\n\n");
+
+      const s2Prompt = [
+        `将以下内核逐一扩写为逻辑严密、有真爽感和 longArcEngine 的火花卡：`,
+        kernelLines,
+        `\n【品味记忆】\n${input.taste.slice(0, 2500)}`,
+        `\n返回 JSON：{"sparks":[...同数量]}，字段：title(不带《》), hook, opening200, ch3Payoff, costAndLimit, longArcEngine, ch50DeathTrap, tags。`,
+      ].join("\n");
+
+      const res = await browserStructured(provider, apiKey, EXPAND_SYSTEM, s2Prompt, validateSparks, {
+        temperature: provider.temperature ?? 0.85,
         maxTokens: 8192,
-      }).then((res) => ({ provider, res })),
-    ),
+      });
+      return { provider, res, axesList };
+    }),
   );
 
   const cards: SparkCard[] = [];
   const errors: Array<{ error: string }> = [];
   for (const out of settled) {
     if (out.status === "fulfilled") {
-      const { provider, res } = out.value;
-      for (const item of res.data) {
+      const { provider, res, axesList } = out.value;
+      res.data.forEach((item, idx) => {
+        const ax = axesList[idx];
         cards.push({
           ...item,
           id: makeId(),
@@ -387,11 +494,12 @@ export async function browserGenerateSparks(
           providerName: provider.name,
           modelName: res.model,
           seeds: useSeeds ? input.seeds : { role: "", rule: "", emotion: "" },
+          ...(ax ? { axes: ax } : {}),
           createdAt: new Date().toISOString(),
           raceId,
           status: "active",
         });
-      }
+      });
     } else {
       errors.push({ error: (out.reason as Error)?.message ?? String(out.reason) });
     }
@@ -414,6 +522,87 @@ export async function browserGenerateSparks(
   return { cards, blindMode, errors };
 }
 
+export async function browserAuditSpark(
+  provider: PublicModelProvider,
+  apiKey: string,
+  card: SparkCard,
+  peers: SparkCard[],
+): Promise<SparkAudit> {
+  const peerDigest = peers
+    .filter((c) => c.id !== card.id)
+    .slice(0, 8)
+    .map((c) => `- 《${cleanTitle(c.title)}》｜${c.hook}｜代价：${c.costAndLimit}`)
+    .join("\n");
+  const userPrompt = [
+    `请逐字审计以下网文火花卡：`,
+    `【书名】${cleanTitle(card.title)}`,
+    `【卖点】${card.hook}`,
+    `【开场】${card.opening200}`,
+    `【第3章爽点】${card.ch3Payoff}`,
+    `【核心代价】${card.costAndLimit}`,
+    `【长线发动机】${card.longArcEngine ?? "（未填写）"}`,
+    `【自报风险】${card.ch50DeathTrap}`,
+    peerDigest ? `\n【同批/近期卡片】\n${peerDigest}` : "",
+    `\n返回 JSON：{"score":1-10,"verdict":"pass|warn|fix","summary":"总评","issues":[{"kind":"logic_contradiction|rule_self_break|payoff_mismatch|cliche_echo|arc_dead_end","severity":"high|medium|low","evidence":"原句","fixHint":"改法"}]}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const res = await browserStructured(
+    provider,
+    apiKey,
+    AUDIT_SYSTEM,
+    userPrompt,
+    (raw) => {
+      const o = raw as Record<string, unknown>;
+      if (typeof o?.score !== "number" || typeof o?.summary !== "string") {
+        throw new Error("审计结果缺少 score/summary");
+      }
+      return {
+        score: Math.max(1, Math.min(10, Math.round(o.score))),
+        verdict: (o.verdict === "pass" || o.verdict === "fix" ? o.verdict : "warn") as "pass" | "warn" | "fix",
+        summary: o.summary,
+        issues: Array.isArray(o.issues) ? (o.issues as SparkAudit["issues"]) : [],
+      };
+    },
+    { temperature: 0.2, maxTokens: 4096 },
+  );
+  return {
+    ...res.data,
+    auditorName: provider.name,
+    auditorModel: res.model,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+export async function browserRepairSpark(
+  provider: PublicModelProvider,
+  apiKey: string,
+  card: SparkCard,
+  note: string,
+): Promise<SparkCard> {
+  const issueLines = (card.audit?.issues ?? [])
+    .map((it, i) => `${i + 1}. [${it.kind}] ${it.evidence} → ${it.fixHint}`)
+    .join("\n");
+  const userPrompt = [
+    `请对以下火花卡做精准修补，保住灵气只修硬伤：`,
+    `书名：${cleanTitle(card.title)}\n卖点：${card.hook}\n开场：${card.opening200}\n第3章爽点：${card.ch3Payoff}\n核心代价：${card.costAndLimit}\n长线发动机：${card.longArcEngine ?? ""}\n风险：${card.ch50DeathTrap}`,
+    issueLines ? `\n【审稿问题】\n${issueLines}` : "",
+    note.trim() ? `\n【导演意见】${note.trim()}` : "",
+    `\n返回 JSON：{"sparks":[1条完整卡片]}，字段：title(不带《》), hook, opening200, ch3Payoff, costAndLimit, longArcEngine, ch50DeathTrap, tags。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const res = await browserStructured(provider, apiKey, EXPAND_SYSTEM, userPrompt, validateSparks, {
+    temperature: 0.65,
+    maxTokens: 6144,
+  });
+  const first = res.data[0];
+  if (!first) throw new Error("修补返回为空");
+  const patched: SparkCard = { ...card, ...first, providerId: provider.id, providerName: provider.name, modelName: res.model };
+  delete patched.audit;
+  return patched;
+}
+
 export async function browserMixSparks(
   provider: PublicModelProvider,
   apiKey: string,
@@ -423,12 +612,12 @@ export async function browserMixSparks(
   taste: string,
 ): Promise<{ cards: SparkCard[] }> {
   const userPrompt = [
-    `请把以下两张火花卡的最抓人元素融合成 2 个全新、逻辑自洽、讲人话的长篇网文故事火花（禁金融/桌游黑话、禁自带《》）：`,
+    `请把以下两张火花卡最抓人的冲突与机制融合成 2 个全新、逻辑严密、有长线升级发动机的火花卡：`,
     `\n【火花 A】${cleanTitle(cardA.title)}\n- 一句话卖点：${cardA.hook}\n- 核心代价：${cardA.costAndLimit}\n- 第3章爽点：${cardA.ch3Payoff}`,
     `\n【火花 B】${cleanTitle(cardB.title)}\n- 一句话卖点：${cardB.hook}\n- 核心代价：${cardB.costAndLimit}\n- 第3章爽点：${cardB.ch3Payoff}`,
     note.trim() ? `\n【导演混搭指令】${note.trim()}` : "",
     `\n【读者品味记忆】\n${taste.slice(0, 2000)}`,
-    `\n返回 JSON：{"sparks": [2条]}，字段同：title(不带《》), hook(≤45字大白话), opening200, ch3Payoff, costAndLimit, ch50DeathTrap, tags。`,
+    `\n返回 JSON：{"sparks": [2条]}，字段同：title(不带《》), hook, opening200, ch3Payoff, costAndLimit, longArcEngine, ch50DeathTrap, tags。`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -436,10 +625,10 @@ export async function browserMixSparks(
   const res = await browserStructured(
     provider,
     apiKey,
-    STORY_FIRST_SYSTEM,
+    EXPAND_SYSTEM,
     userPrompt,
     validateSparks,
-    { temperature: 0.92, maxTokens: 8192 },
+    { temperature: 0.88, maxTokens: 8192 },
   );
   const raceId = makeId();
   const labels = makeLabels(res.data.length);

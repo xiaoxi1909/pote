@@ -4,6 +4,7 @@ import { extname, join, resolve } from "node:path";
 import {
   LibraryStore,
   PROVIDER_PRESETS,
+  auditSparkCard,
   createBookFromSpark,
   generateAiSeeds,
   generateSparks,
@@ -12,6 +13,7 @@ import {
   loadModelsConfig,
   mixSparks,
   readRuntimeConfig,
+  repairSparkCard,
   rollSeeds,
   saveLaunchPackToStore,
   saveModelsConfig,
@@ -20,6 +22,7 @@ import {
   type ModelProvider,
   type ModelRole,
   type SeedTriple,
+  type SparkAudit,
   type SparkCard,
 } from "@novelos/core";
 
@@ -253,10 +256,11 @@ async function handleApi(
     return true;
   }
 
-  // Spark lab: generate sparks (free cross-genre OR seeded; single model OR blind multi-model race)
+  // Spark lab: generate sparks (2-stage diverge->expand with orthogonal axes)
   if (method === "POST" && pathname === "/api/sparks/generate") {
     const body = await readJsonBody<{
       seeds?: SeedTriple;
+      realSlice?: string;
       mode?: "free" | "seeded";
       moodHint?: string;
       feedback?: string;
@@ -276,12 +280,57 @@ async function handleApi(
 
     const race = await generateSparks(store, selected, {
       ...(body.seeds ? { seeds: body.seeds } : {}),
+      ...(body.realSlice ? { realSlice: body.realSlice } : {}),
       ...(body.mode ? { mode: body.mode } : {}),
       ...(body.moodHint ? { moodHint: body.moodHint } : {}),
       ...(body.feedback ? { feedback: body.feedback } : {}),
       ...(body.countPerModel ? { countPerModel: body.countPerModel } : {}),
     });
     sendJson(res, 200, race);
+    return true;
+  }
+
+  // Spark lab: independent cold-eye audit (uses `critic` slot, falls back to `spark`)
+  if (method === "POST" && pathname === "/api/sparks/audit") {
+    const body = await readJsonBody<{ card: SparkCard; peerCards?: SparkCard[] }>(req);
+    const models = loadModelsConfig(store);
+    const provider =
+      getProviderForRole(models, "critic") ?? getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先配置至少一家模型 API Key 再进行挑刺体检" });
+      return true;
+    }
+    const audit = await auditSparkCard(store, provider, body.card, body.peerCards ?? []);
+    sendJson(res, 200, { audit });
+    return true;
+  }
+
+  // Spark lab: targeted surgical repair based on audit findings
+  if (method === "POST" && pathname === "/api/sparks/repair") {
+    const body = await readJsonBody<{ card: SparkCard; note?: string }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先配置至少一家模型 API Key 再修补火花卡" });
+      return true;
+    }
+    const card = await repairSparkCard(store, provider, body.card, body.note);
+    sendJson(res, 200, { card });
+    return true;
+  }
+
+  // Persist browser-side audit or card update (zero API key touches server!)
+  if (method === "POST" && pathname === "/api/sparks/update") {
+    const body = await readJsonBody<{ cardId: string; card?: SparkCard; audit?: SparkAudit }>(req);
+    const history = store.readJsonFile<SparkCard[]>(store.sparksPath, []);
+    const updated = history.map((c) => {
+      if (c.id !== body.cardId) return c;
+      if (body.card) return body.card;
+      if (body.audit) return { ...c, audit: body.audit };
+      return c;
+    });
+    store.writeJsonFile(store.sparksPath, updated);
+    sendJson(res, 200, { ok: true });
     return true;
   }
 

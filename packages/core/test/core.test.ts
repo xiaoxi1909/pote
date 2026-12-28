@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -6,8 +7,11 @@ import {
   LibraryStore,
   SCHEMA_VERSION,
   TABLE_NAMES,
+  assignSparkAxes,
+  auditSparkCard,
   cleanTitle,
   extractJsonBlock,
+  generateSparks,
   getChatEndpoint,
   getSchemaVersion,
   listTables,
@@ -15,9 +19,11 @@ import {
   maskKey,
   openDatabase,
   readRuntimeConfig,
+  repairSparkCard,
   rollSeeds,
   saveModelsConfig,
   toPublicModelsConfig,
+  type ModelProvider,
 } from "../src/index.js";
 
 const tempDirs: string[] = [];
@@ -205,5 +211,150 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       "寿元贷：我在仙门做暴雷的账",
     );
     expect(cleanTitle("「夜半修锁人」")).toBe("夜半修锁人");
+  });
+
+  it("assigns strictly orthogonal spark axes and rotates away from recent batches", () => {
+    const first = assignSparkAxes(4, []);
+    expect(first.length).toBe(4);
+    expect(new Set(first.map((a) => a.arena)).size).toBe(4);
+    expect(new Set(first.map((a) => a.cost)).size).toBe(4);
+    expect(new Set(first.map((a) => a.driver)).size).toBe(4);
+    expect(new Set(first.map((a) => a.escalation)).size).toBe(4);
+
+    // Second batch of 4 must use the remaining 4 unused arenas & costs
+    const second = assignSparkAxes(
+      4,
+      first.map((axes) => ({ axes })),
+    );
+    const firstArenas = new Set(first.map((a) => a.arena));
+    const firstCosts = new Set(first.map((a) => a.cost));
+    expect(second.every((a) => !firstArenas.has(a.arena))).toBe(true);
+    expect(second.every((a) => !firstCosts.has(a.cost))).toBe(true);
+  });
+
+  it("runs 2-stage generateSparks, independent auditSparkCard, and repairSparkCard end-to-end", async () => {
+    const dir = createTempDir();
+    const store = new LibraryStore(dir);
+    let calls = 0;
+
+    const mockServer = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const ch of req) chunks.push(Buffer.from(ch));
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      calls += 1;
+      const sys = body.messages[0]?.content ?? "";
+      const usr = body.messages[1]?.content ?? "";
+      let payload: unknown;
+
+      if (sys.includes("故事策展人")) {
+        payload = {
+          kernels: [0, 1].map((i) => ({
+            index: i,
+            title: i === 0 ? "《夜班渡口》" : "旧船厂账册",
+            coreFriction: `冲突内核 ${i + 1}`,
+            realTexture: `行业规矩 ${i + 1}`,
+            arcJump: `长线滚大 ${i + 1}`,
+          })),
+        };
+      } else if (sys.includes("审稿编辑")) {
+        expect(usr).toContain("夜班渡口");
+        payload = {
+          score: 5,
+          verdict: "fix",
+          summary: "前文写公交车后文写铁轨，载具穿帮",
+          issues: [
+            {
+              kind: "logic_contradiction",
+              severity: "high",
+              evidence: "前文车库调度屏，后文铁轨车厢",
+              fixHint: "统一为停运的旧支线夜班火车",
+            },
+          ],
+        };
+      } else if (usr.includes("精准手术修补")) {
+        expect(usr).toContain("统一为停运的旧支线夜班火车");
+        payload = {
+          sparks: [
+            {
+              title: "夜班渡口",
+              hook: "统一后的铁轨夜班车卖点",
+              opening200: "修补后的铁轨车厢开场第一幕。",
+              ch3Payoff: "修补后的第3章利益反转爽点。",
+              costAndLimit: "查清一趟车就背上一笔旧债。",
+              longArcEngine: "从一条支线牵出整张废弃铁路网。",
+              ch50DeathTrap: "避免变成点名册。",
+              tags: ["悬疑", "铁轨"],
+            },
+          ],
+        };
+      } else {
+        payload = {
+          sparks: [0, 1].map((i) => ({
+            title: i === 0 ? "《夜班渡口》" : "旧船厂账册",
+            hook: `一句话卖点 ${i + 1}`,
+            opening200: `具体开场第一幕 ${i + 1}`,
+            ch3Payoff: `第3章爽点 ${i + 1}`,
+            costAndLimit: `硬代价 ${i + 1}`,
+            longArcEngine: `长线发动机 ${i + 1}`,
+            ch50DeathTrap: `长线风险 ${i + 1}`,
+            tags: ["都市", "悬疑"],
+          })),
+        };
+      }
+
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          model: "mock-model",
+          choices: [{ finish_reason: "stop", message: { content: JSON.stringify(payload) } }],
+        }),
+      );
+    });
+
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+    const addr = mockServer.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+
+    try {
+      const provider: ModelProvider = {
+        id: "mock-1",
+        name: "MockModel",
+        preset: "custom",
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        model: "mock-model",
+        apiKey: "sk-test-mock",
+        temperature: 0.9,
+        enabled: true,
+      };
+
+      const race = await generateSparks(store, [provider], {
+        realSlice: "老小区业委会换届审计发现三份假公章",
+        countPerModel: 2,
+      });
+      expect(calls).toBe(2); // Stage 1 diverge + Stage 2 expand
+      expect(race.cards.length).toBe(2);
+      expect(race.cards[0]?.title).toBe("夜班渡口");
+      expect(race.cards[0]?.axes?.arena).toBeTruthy();
+      expect(race.cards[0]?.axes?.arena).not.toBe(race.cards[1]?.axes?.arena);
+      expect(race.cards[0]?.longArcEngine).toContain("长线发动机");
+
+      const audit = await auditSparkCard(store, provider, race.cards[0]!, race.cards);
+      expect(audit.verdict).toBe("fix");
+      expect(audit.score).toBe(5);
+      expect(audit.issues[0]?.kind).toBe("logic_contradiction");
+
+      const repaired = await repairSparkCard(store, provider, {
+        ...race.cards[0]!,
+        audit,
+      });
+      expect(repaired.hook).toBe("统一后的铁轨夜班车卖点");
+      expect(repaired.audit).toBeUndefined();
+      expect(calls).toBe(4);
+    } finally {
+      store.closeAll();
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    }
   });
 });

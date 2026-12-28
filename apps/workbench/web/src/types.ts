@@ -34,6 +34,35 @@ export interface SeedTriple {
   emotion: string;
 }
 
+export interface SparkAxes {
+  arena: string;
+  cost: string;
+  driver: string;
+  escalation: string;
+}
+
+export interface SparkAuditIssue {
+  kind:
+    | "logic_contradiction"
+    | "rule_self_break"
+    | "payoff_mismatch"
+    | "cliche_echo"
+    | "arc_dead_end";
+  severity: "high" | "medium" | "low";
+  evidence: string;
+  fixHint: string;
+}
+
+export interface SparkAudit {
+  score: number;
+  verdict: "pass" | "warn" | "fix";
+  summary: string;
+  issues: SparkAuditIssue[];
+  auditorName: string;
+  auditorModel: string;
+  checkedAt: string;
+}
+
 export interface SparkCard {
   id: string;
   title: string;
@@ -41,6 +70,7 @@ export interface SparkCard {
   opening200: string;
   ch3Payoff: string;
   costAndLimit: string;
+  longArcEngine?: string;
   ch50DeathTrap: string;
   tags: string[];
   blindLabel: string;
@@ -48,6 +78,8 @@ export interface SparkCard {
   providerName: string;
   modelName: string;
   seeds: SeedTriple;
+  axes?: SparkAxes;
+  audit?: SparkAudit;
   createdAt: string;
   raceId: string;
   status: "active" | "liked" | "rejected";
