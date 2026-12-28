@@ -25,6 +25,7 @@ import {
   findNounLeaks,
   formatNovelParagraphs,
   generateSparks,
+  generateWildSparks,
   getChatEndpoint,
   getSchemaVersion,
   growSparkSeed,
@@ -32,6 +33,7 @@ import {
   listAiTraces,
   listTables,
   rewriteSelection,
+  rollWildCollisions,
   suggestChapterDirections,
   loadModelsConfig,
   maskKey,
@@ -803,6 +805,75 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(br.hookRewrites.length).toBe(2);
     } finally {
       store.closeAll();
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    }
+  });
+
+  it("generates unique orthogonal wild spark collisions and splits fresh vs killed via cold critic", async () => {
+    const first = rollWildCollisions(["都市脑洞", "玄幻脑洞"], 12);
+    expect(first).toHaveLength(12);
+    const anchors1 = first.map((c) => c.anchor);
+    expect(new Set(anchors1).size).toBe(12);
+    expect(first.every((c) => c.genre === "都市脑洞" || c.genre === "玄幻脑洞")).toBe(true);
+
+    const second = rollWildCollisions(["都市脑洞", "玄幻脑洞"], 12, anchors1);
+    const overlap = second.filter((c) => anchors1.includes(c.anchor));
+    expect(overlap.length).toBe(0);
+
+    let callCount = 0;
+    const mockServer = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const ch of req) chunks.push(ch as Buffer);
+      callCount += 1;
+      const content =
+        callCount === 1
+          ? JSON.stringify({
+              sparks: Array.from({ length: 8 }, (_, idx) => ({
+                index: idx,
+                hookLabel: idx === 0 ? "老梗倒计时" : `新画面${idx}`,
+                spark:
+                  idx === 0
+                    ? "头顶突然飘出寿命倒计时，还欠费五十年。"
+                    : `一段完全新鲜的第${idx}号反常画面，留白钩住想象力。`,
+              })),
+            })
+          : JSON.stringify({
+              reviews: Array.from({ length: 8 }, (_, idx) => ({
+                index: idx,
+                freshnessScore: idx === 0 ? 3 : 8,
+                killed: idx === 0,
+                verdict: idx === 0 ? "陈年倒计时老梗，毙掉" : "反差鲜活，留着",
+              })),
+            });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: `mock-wild-${callCount}`,
+          choices: [{ message: { role: "assistant", content } }],
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", () => resolve()));
+    const addr = mockServer.address() as { port: number };
+    try {
+      const res = await generateWildSparks(
+        {
+          id: "mock",
+          name: "Mock",
+          preset: "custom",
+          baseUrl: `http://127.0.0.1:${addr.port}/v1`,
+          model: "mock-model",
+          apiKey: "test-key",
+          enabled: true,
+        },
+        { genres: ["都市脑洞", "玄幻脑洞"], count: 8 },
+      );
+      expect(res.fresh.length).toBe(7);
+      expect(res.killed.length).toBe(1);
+      expect(res.killed[0]?.hookLabel).toBe("老梗倒计时");
+      expect(res.killed[0]?.freshnessScore).toBe(3);
+      expect(callCount).toBe(2);
+    } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }
   });

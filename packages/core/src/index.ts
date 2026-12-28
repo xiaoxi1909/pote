@@ -146,6 +146,16 @@ export type {
 } from "./refract.js";
 
 export {
+  generateWildSparks,
+  rollWildCollisions,
+} from "./wildsparks.js";
+export type {
+  WildCollision,
+  WildSpark,
+  WildSparkResult,
+} from "./wildsparks.js";
+
+export {
   OPENING_ARCHETYPES,
   VOICE_PRESETS,
   analyzeProseRhythm,

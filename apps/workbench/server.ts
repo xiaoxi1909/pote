@@ -16,6 +16,7 @@ import {
   extractChapterBookkeeping,
   generateAiSeeds,
   generateSparks,
+  generateWildSparks,
   getProviderForRole,
   growSparkSeed,
   humanizeChapter,
@@ -286,6 +287,30 @@ async function handleApi(
   if (method === "DELETE" && pathname === "/api/sparks") {
     store.writeJsonFile(store.sparksPath, []);
     sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  // Wild Spark Blind-Box: orthogonal (Anchor x Twist) collisions -> independent cold cliché critic!
+  if (method === "POST" && pathname === "/api/sparks/wild") {
+    const body = await readJsonBody<{
+      genres?: string[];
+      count?: number;
+      avoidAnchors?: string[];
+      moodHint?: string;
+    }>(req);
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先配置并启用「构思火花」模型 API Key" });
+      return true;
+    }
+    const result = await generateWildSparks(provider, {
+      genres: body.genres ?? ["都市脑洞", "玄幻脑洞"],
+      ...(body.count ? { count: body.count } : {}),
+      ...(body.avoidAnchors ? { avoidAnchors: body.avoidAnchors } : {}),
+      ...(body.moodHint ? { moodHint: body.moodHint } : {}),
+    });
+    sendJson(res, 200, result);
     return true;
   }
 

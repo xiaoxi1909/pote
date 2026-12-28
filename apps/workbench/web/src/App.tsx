@@ -138,6 +138,32 @@ export function App() {
   const selectedGenreStr = selectedGenres.join("、");
   const [skipTaste, setSkipTaste] = useState(true);
   const [moodHint, setMoodHint] = useState("");
+  const [wildBusy, setWildBusy] = useState(false);
+  const [wildResult, setWildResult] = useState<{
+    fresh: Array<{
+      id: string;
+      genre: string;
+      hookLabel: string;
+      spark: string;
+      anchor: string;
+      twist: string;
+      freshnessScore: number;
+      verdict: string;
+      killed: boolean;
+    }>;
+    killed: Array<{
+      id: string;
+      genre: string;
+      hookLabel: string;
+      spark: string;
+      anchor: string;
+      twist: string;
+      freshnessScore: number;
+      verdict: string;
+      killed: boolean;
+    }>;
+  } | null>(null);
+  const [seenWildAnchors, setSeenWildAnchors] = useState<string[]>([]);
   const [feedback, setFeedback] = useState("");
   const [sparks, setSparks] = useState<SparkCard[]>([]);
   const [auditingIds, setAuditingIds] = useState<Record<string, boolean>>({});
@@ -200,6 +226,7 @@ export function App() {
   const anyAiBusy = useMemo(
     () =>
       distillBusy ||
+      wildBusy ||
       pulseBusy ||
       sparkBusy ||
       seedBusy ||
@@ -212,6 +239,7 @@ export function App() {
       Object.values(repairingIds).some(Boolean),
     [
       distillBusy,
+      wildBusy,
       pulseBusy,
       sparkBusy,
       seedBusy,
@@ -536,6 +564,70 @@ export function App() {
     } finally {
       setDistillBusy(false);
     }
+  };
+
+  const handleWildSparks = async (extraMood?: string) => {
+    if (!hasReadyModel) {
+      showToast("请先去「多模型与品味」填入 API Key", "error");
+      setTab("settings");
+      return;
+    }
+    if (directMode) {
+      showToast("野火种盲盒（两段式毒舌毙老梗）目前需走本地服务模式（关闭右上角浏览器直连）", "error");
+      return;
+    }
+    setWildBusy(true);
+    try {
+      const res = await api<{
+        fresh: NonNullable<typeof wildResult>["fresh"];
+        killed: NonNullable<typeof wildResult>["killed"];
+      }>("/api/sparks/wild", {
+        method: "POST",
+        body: JSON.stringify({
+          genres: selectedGenres.length > 0 ? selectedGenres : ["都市脑洞", "玄幻脑洞"],
+          count: 16,
+          avoidAnchors: seenWildAnchors.slice(-36),
+          moodHint: extraMood ?? moodHint,
+        }),
+      });
+      setWildResult(res);
+      setSeenWildAnchors((prev) => [
+        ...prev.slice(-30),
+        ...res.fresh.map((x) => x.anchor),
+        ...res.killed.map((x) => x.anchor),
+      ]);
+      showToast(
+        `撞出 ${res.fresh.length + res.killed.length} 条超短火种 → 毒舌责编已毙掉 ${res.killed.length} 条老梗/平庸货，留下 ${res.fresh.length} 条新鲜火种！`,
+        "ok",
+      );
+    } catch (err) {
+      showToast((err as Error).message, "error");
+    } finally {
+      setWildBusy(false);
+    }
+  };
+
+  const handlePromoteWildSpark = async (w: NonNullable<typeof wildResult>["fresh"][number]) => {
+    const tempSeed: LivingSeed = {
+      id: w.id,
+      entryMode: "concept",
+      sourceNote: `野火种（${w.anchor} × ${w.twist}）`,
+      title: w.hookLabel,
+      oneLiner: w.spark,
+      aliveFactor: w.verdict,
+      arenaHint: w.genre,
+      threeDoors: [
+        "初期：围绕这一个不对劲的瞬间炸开第一幕喜剧/悬疑/爽感",
+        "中期：顺着这条反常规则滚大利益与势力博弈",
+        "后期：掀开这个异变背后的更大世界真相",
+      ],
+      tags: [w.genre, w.hookLabel],
+      providerId: "wild",
+      providerName: "野火种盲盒",
+      modelName: "",
+      createdAt: new Date().toISOString(),
+    };
+    await handleGrowSeed(tempSeed);
   };
 
   const handlePulse = async (overrideTension?: DistilledTension) => {
@@ -1261,11 +1353,162 @@ export function App() {
         {tab === "spark" && (
           <>
             <div className="hero-intro">
-              <h1>好故事不是憋出来的怪脑洞，是长出来的活张力</h1>
+              <h1>第 1 层只做一件事：炸出一句让你“卧槽/哈哈”的野火种</h1>
               <p>
-                选一道你此刻顺手的门：从<strong>情绪底盘</strong>、<strong>人物关系</strong>、<strong>碎片二跳联想</strong>或<strong>概念验货</strong>出发——先挑 1 粒有感觉的「活籽」，再让它长成经得起 50 章考验的提案。
+                <strong>灵感不是大纲！</strong>用<strong>「具体生活/修行锚点 × 反常机制」</strong>程序碰撞 16 组全新组合，再交给<strong>冷血毒舌责编</strong>当场毙掉老梗——留下的每一条都不超过 45 字，<strong>你挑中真心动的那 1 句，才往下长成书。</strong>
               </p>
             </div>
+
+            {/* ==================== WILD SPARK BLIND-BOX (Anti-cliché 2-Pass!) ==================== */}
+            <section className="seed-panel" style={{ borderColor: "var(--accent)", background: "var(--surface)" }}>
+              <div className="row-between" style={{ gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+                <div>
+                  <strong style={{ fontSize: 15 }}>⚡ 野火种盲盒（随机碰撞 16 组 → 毒舌责编毙老梗）</strong>
+                  <span style={{ fontSize: 12, color: "var(--ink-faint)", marginLeft: 8 }}>
+                    彻底脱离碎片/旧书味/三段论大纲，只出 20–48 字有画面的反常瞬间
+                  </span>
+                </div>
+                <button
+                  className="btn btn-primary"
+                  disabled={wildBusy}
+                  onClick={() => void handleWildSparks()}
+                >
+                  {wildBusy ? "正在碰撞 16 组并冷血筛稿…" : wildResult ? "换一批全新碰撞（去重）" : "来 1 盒野火种盲盒"}
+                </button>
+              </div>
+
+              <div className="control-row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <span style={{ fontSize: 12, color: "var(--ink-soft)", fontWeight: 600 }}>赛道：</span>
+                {GENRE_OPTIONS.map((g) => {
+                  const active = selectedGenres.includes(g);
+                  return (
+                    <button
+                      key={`wild-${g}`}
+                      type="button"
+                      className="chip"
+                      style={
+                        active
+                          ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)", fontWeight: 600 }
+                          : undefined
+                      }
+                      onClick={() => toggleGenre(g)}
+                    >
+                      {active ? "✓ " : ""}
+                      {g}
+                    </button>
+                  );
+                })}
+                <input
+                  className="input"
+                  style={{ flex: 1, minWidth: 180, fontSize: 12.5, padding: "5px 10px" }}
+                  placeholder="可选味道（如：沙雕爆笑 / 细思极恐 / 邪门爽）"
+                  value={moodHint}
+                  onChange={(e) => setMoodHint(e.target.value)}
+                />
+              </div>
+
+              {wildResult && (
+                <div style={{ marginTop: 14 }}>
+                  <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 8 }}>
+                    通过毒舌责编初筛的新鲜火种：<strong>{wildResult.fresh.length} 条</strong>
+                    {wildResult.killed.length > 0 && (
+                      <span style={{ color: "var(--ink-faint)", marginLeft: 8 }}>
+                        （已当场毙掉 {wildResult.killed.length} 条老梗/没画面废片）
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
+                      gap: 10,
+                    }}
+                  >
+                    {wildResult.fresh.map((w) => (
+                      <div
+                        key={w.id}
+                        style={{
+                          border: "1px solid var(--border)",
+                          borderRadius: 10,
+                          padding: 12,
+                          background: "var(--bg)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 6,
+                        }}
+                      >
+                        <div className="row-between" style={{ gap: 6 }}>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                            <span className="badge">{w.genre}</span>
+                            <strong style={{ fontSize: 13 }}>{w.hookLabel}</strong>
+                          </div>
+                          <span
+                            className={`badge ${w.freshnessScore >= 8 ? "sage" : ""}`}
+                            title="独立毒舌责编给出的新鲜度评分（1-10）"
+                          >
+                            新鲜 {w.freshnessScore}/10
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 14, lineHeight: 1.65, fontWeight: 500 }}>
+                          {w.spark}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>
+                          碰撞：{w.anchor} × {w.twist}
+                        </div>
+                        <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>
+                          责编短评：{w.verdict}
+                        </div>
+                        <div className="control-row" style={{ gap: 6, marginTop: "auto", paddingTop: 4 }}>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            disabled={Boolean(growingIds[w.id])}
+                            onClick={() => void handlePromoteWildSpark(w)}
+                          >
+                            {growingIds[w.id] ? "扩成提案中…" : "这句击中我 → 扩成书"}
+                          </button>
+                          <button
+                            className="btn btn-sm"
+                            disabled={wildBusy}
+                            onClick={() => void handleWildSparks(`参考这种感觉继续炸全新的：${w.spark}`)}
+                          >
+                            同款味再来一盒
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {wildResult.killed.length > 0 && (
+                    <details style={{ marginTop: 12, fontSize: 12 }}>
+                      <summary style={{ cursor: "pointer", color: "var(--ink-faint)" }}>
+                        查看毒舌责编已替你毙掉的 {wildResult.killed.length} 条老梗/平庸废片（透明可见）
+                      </summary>
+                      <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
+                        {wildResult.killed.map((k) => (
+                          <div
+                            key={k.id}
+                            style={{
+                              padding: "8px 10px",
+                              borderRadius: 6,
+                              background: "var(--surface-soft, rgba(0,0,0,0.03))",
+                              border: "1px dashed var(--border)",
+                              color: "var(--ink-faint)",
+                            }}
+                          >
+                            <span style={{ textDecoration: "line-through" }}>
+                              【{k.genre} · {k.hookLabel}】{k.spark}
+                            </span>
+                            <div style={{ marginTop: 2, color: "#b45309" }}>
+                              ✕ {k.freshnessScore}/10 — {k.verdict}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              )}
+            </section>
 
             <section className="seed-panel">
               {/* 4 True Entry Doors */}
