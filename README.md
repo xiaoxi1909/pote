@@ -40,7 +40,7 @@ npm run check-budget
 | `packages/core/src/ai.ts` · `director.ts` · `wildsparks.ts` · `spark.ts` · `refract.ts` | L3 | BYOK 多模型 + 推理模型 root-cause 修复 + 多段式创作流水线 |
 | `apps/workbench`（三栏写作台 + 导演台 + 浏览器直连模式） | L3 | 建书 / 写作 / 导演台主链闭环可用；AI 能力需自配 Key |
 | `scripts/check-budget.ts`（硬预算门禁） | L3 | 校验 Git、单 Schema ≤ 10 表、环境变量 ≤ 3、Core 纯净度、DSH UI ≤ 300 行 |
-| `.github/workflows/ci.yml`（CI 门禁自动化） | L2 | push/PR 自动跑 build → typecheck → test → check-budget（待首次 CI 跑绿后升 L3） |
+| `.github/workflows/ci.yml`（CI 门禁自动化） | L3 | push/PR 自动跑 build → typecheck → test → check-budget，首次运行已绿（PR #2） |
 | `adapters/dsh-plugin` / `adapters/mcp` | L0 | 仅工作区骨架，未进入 M4 |
 
 > **环境变量预算（≤ 3，全有默认值）**：`NOVELOS_LIB_DIR`、`NOVELOS_PORT`、`NOVELOS_ALLOW_HOSTS`。
