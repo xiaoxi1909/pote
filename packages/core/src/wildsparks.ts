@@ -881,6 +881,9 @@ export async function generateWildSparks(
         temperature: 0.15,
         maxTokens: 16384,
         timeoutMs: 120_000,
+        // Judgment work: keep thinking on (quality) unless this provider has
+        // proven it stalls with thinking (caps.thinkingStalled overrides).
+        suppressThinking: false,
         label: `野火种盲盒v12 ④ 独立责编五维筛稿（第 ${ci + 1}/${criticChunks.length} 组 · ${chunk.length}条 · 无配额）`,
       },
     );

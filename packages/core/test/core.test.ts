@@ -766,6 +766,66 @@ describe("@novelos/core multi-model config & spark seeds", () => {
     clearProviderCapabilityNotes();
   });
 
+  it("tiered thinking: suppressThinking:false is respected until the provider stalls with thinking on, then suppression sticks", async () => {
+    clearProviderCapabilityNotes();
+    const { z } = await import("zod");
+    const schema = z.object({ items: z.array(z.object({ index: z.number(), label: z.string().min(1) })).min(1) });
+    let stallWithoutThinking = false;
+    const bodies: string[] = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const ch of req) chunks.push(ch as Buffer);
+      const body = Buffer.concat(chunks).toString("utf-8");
+      bodies.push(body);
+      const hasThinkingOff = body.includes('"thinking"');
+      if (stallWithoutThinking && !hasThinkingOff) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          model: "m", usage: { prompt_tokens: 1, completion_tokens: 5193, total_tokens: 5194 },
+          choices: [{ finish_reason: "stop", message: { reasoning_content: "只思考不输出", content: "" } }],
+        }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        model: "m", usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ items: [{ index: 0, label: "ok" }] }) } }],
+      }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    const pvd: ModelProvider = {
+      id: "rc-tier", name: "rc-tier", preset: "deepseek",
+      baseUrl: `http://127.0.0.1:${port}/v1`, model: "m", apiKey: "k", enabled: true,
+    };
+    try {
+      // Phase 1: thinking kept (critic-style opt-out) — no suppression params sent, succeeds first try.
+      const r1 = await callStructured(pvd, "sys", "u1", schema, { maxTokens: 4096, timeoutMs: 30_000, suppressThinking: false });
+      expect(r1.data.items[0]!.label).toBe("ok");
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).not.toContain('"thinking"');
+
+      // Phase 2: provider now stalls whenever thinking is on.
+      stallWithoutThinking = true;
+      const r2 = await callStructured(pvd, "sys", "u2", schema, { maxTokens: 4096, timeoutMs: 30_000, suppressThinking: false });
+      expect(r2.data.items[0]!.label).toBe("ok");
+      // json attempt (no thinking) stalled -> plain escalation arrived WITH thinking disabled.
+      expect(bodies[bodies.length - 1]).toContain('"thinking"');
+
+      // Phase 3: suppression is now sticky even though caller asked suppressThinking:false.
+      const before = bodies.length;
+      const r3 = await callStructured(pvd, "sys", "u3", schema, { maxTokens: 4096, timeoutMs: 30_000, suppressThinking: false });
+      expect(r3.data.items[0]!.label).toBe("ok");
+      expect(bodies.length).toBe(before + 1); // straight plain, first try
+      expect(bodies[bodies.length - 1]).toContain('"thinking"'); // sticky suppression
+      expect(bodies[bodies.length - 1]).not.toContain("response_format"); // jsonModeBad also sticky
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+      clearProviderCapabilityNotes();
+    }
+  });
+
   it("runs full M2 chapter director loop (directions -> 2-pass draft -> rewrite -> bookkeep -> resolve event)", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "novelos-m2-"));
     const store = new LibraryStore(tmpDir);

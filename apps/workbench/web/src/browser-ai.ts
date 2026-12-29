@@ -109,6 +109,7 @@ function makeId(): string {
 interface BrowserCaps {
   jsonModeBad?: boolean;
   thinkingRejected?: boolean;
+  thinkingStalled?: boolean;
 }
 const browserCapsRegistry = new Map<string, BrowserCaps>();
 function browserCapsFor(provider: PublicModelProvider): BrowserCaps {
@@ -341,7 +342,7 @@ async function browserStructured<T>(
   ];
 
   const caps = browserCapsFor(provider);
-  const suppressThinking = options.suppressThinking ?? true;
+  const suppressThinkingNow = () => caps.thinkingStalled || (options.suppressThinking ?? true);
   const harvest = (err: unknown): T | null => {
     const reasoning = (err as { reasoning?: string })?.reasoning;
     if (!reasoning) return null;
@@ -373,11 +374,12 @@ async function browserStructured<T>(
                 "注意：上一次响应只输出了思考过程、没有输出最终内容。请跳过长篇推理，直接输出 JSON正文本身。",
             },
           ],
-          { ...options, temperature: retryTemp, maxTokens: bumpedMax, jsonMode: false, suppressThinking },
+          { ...options, temperature: retryTemp, maxTokens: bumpedMax, jsonMode: false, suppressThinking: suppressThinkingNow() },
         );
         return { chat };
       } catch (retryErr) {
         lastErr = retryErr;
+        if ((retryErr as Error).message.includes("返回了空内容")) caps.thinkingStalled = true;
         const h = harvest(retryErr);
         if (h !== null) return { harvested: h };
         if (!(retryErr as Error).message.includes("返回了空内容")) break;
@@ -394,7 +396,7 @@ async function browserStructured<T>(
       first = await browserChat(provider, apiKey, messages, {
         ...options,
         jsonMode: true,
-        suppressThinking,
+        suppressThinking: suppressThinkingNow(),
       });
     } catch (err) {
       const msg = (err as Error).message;
@@ -403,6 +405,7 @@ async function browserStructured<T>(
         (msg.includes("HTTP 400") && msg.toLowerCase().includes("response_format"));
       if (!culprit) throw err;
       caps.jsonModeBad = true;
+      if (msg.includes("返回了空内容")) caps.thinkingStalled = true;
       const h = harvest(err);
       if (h !== null) return { data: h, latencyMs: 0, model: provider.model };
       const esc = await plainEscalate();
@@ -438,7 +441,7 @@ async function browserStructured<T>(
         temperature: 0.2,
         maxTokens: Math.min(32_768, Math.max(options.maxTokens ?? 0, 16_384)),
         jsonMode: false,
-        suppressThinking,
+        suppressThinking: suppressThinkingNow(),
       },
     );
     return {

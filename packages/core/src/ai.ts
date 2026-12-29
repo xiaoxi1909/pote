@@ -311,6 +311,8 @@ export function clearAiTraces(): void {
 interface ProviderCaps {
   jsonModeBad?: boolean;
   thinkingRejected?: boolean;
+  /** This provider once stalled reasoning-only WITH thinking on: suppress thinking for it from now on, whatever the stage default says. */
+  thinkingStalled?: boolean;
 }
 const providerCapsRegistry = new Map<string, ProviderCaps>();
 function capsKey(provider: ModelProvider): string {
@@ -844,7 +846,13 @@ export async function callStructured<T>(
   };
 
   const caps = providerCapsFor(provider);
-  const suppressThinking = options.suppressThinking ?? true;
+  // Tiered by default: format-heavy stages suppress thinking; judgment-heavy
+  // callers (critic) may opt out (suppressThinking:false) to keep reasoning
+  // quality — until this provider proves it stalls with thinking on, after
+  // which suppression becomes sticky for every stage.
+  // Evaluated at call time: caps.thinkingStalled may flip mid-call (after a
+  // stall), and later attempts in the same call must already suppress.
+  const suppressThinkingNow = () => caps.thinkingStalled || (options.suppressThinking ?? true);
 
   // Plain-mode escalation ladder (used once jsonMode is known-bad for this
   // provider, or after it stalls): rising budget, falling temperature,
@@ -874,12 +882,13 @@ export async function callStructured<T>(
             temperature: retryTemp,
             maxTokens: bumpedMax,
             jsonMode: false,
-            suppressThinking,
+            suppressThinking: suppressThinkingNow(),
           },
         );
         return { chat };
       } catch (retryErr) {
         lastErr = retryErr;
+        if ((retryErr as Error).message.includes("返回了空内容")) caps.thinkingStalled = true;
         const harvestedRetry = harvestReasoning(retryErr);
         if (harvestedRetry !== null) return { harvested: harvestedRetry };
         if (!(retryErr as Error).message.includes("返回了空内容")) break;
@@ -896,7 +905,7 @@ export async function callStructured<T>(
       first = await callChat(provider, messages, {
         ...options,
         jsonMode: true,
-        suppressThinking,
+        suppressThinking: suppressThinkingNow(),
       });
     } catch (err) {
       const msg = (err as Error).message;
@@ -907,6 +916,7 @@ export async function callStructured<T>(
       // Root cause elimination: this provider stalls under jsonMode — never
       // send response_format to it again (remembered for the process).
       caps.jsonModeBad = true;
+      if (msg.includes("返回了空内容")) caps.thinkingStalled = true;
       const harvested = harvestReasoning(err);
       if (harvested !== null) {
         return { data: harvested, latencyMs: 0, model: provider.model, providerName: provider.name };
@@ -971,7 +981,7 @@ export async function callStructured<T>(
         temperature: 0.2,
         maxTokens: Math.min(32_768, Math.max(options.maxTokens ?? 0, 16_384)),
         jsonMode: false,
-        suppressThinking,
+        suppressThinking: suppressThinkingNow(),
       },
     );
     try {
