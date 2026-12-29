@@ -58,8 +58,13 @@ export type {
 } from "./storage.js";
 
 export {
+  AI_MAX_ATTEMPTS,
   PROVIDER_PRESETS,
   callChat,
+  computeBackoffMs,
+  getNetworkErrorCode,
+  isTransientNetworkError,
+  parseRetryAfterMs,
   callStructured,
   clearAiTraces,
   extractJsonBlock,

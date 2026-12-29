@@ -216,6 +216,7 @@ export function TraceDrawer({
                     {typeof entry.temperature === "number"
                       ? ` · temp=${entry.temperature}`
                       : ""}
+                    {entry.attempts && entry.attempts > 1 ? ` · 网络重试 ${entry.attempts} 次` : ""}
                     {entry.maxTokens ? ` · max=${entry.maxTokens}` : ""}
                     {entry.finishReason ? ` · finish=${entry.finishReason}` : ""}
                     {entry.usage

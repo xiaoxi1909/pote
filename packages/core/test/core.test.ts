@@ -16,7 +16,11 @@ import {
   auditChapterFacts,
   auditSparkCard,
   blindReadChapter,
+  AI_MAX_ATTEMPTS,
   callChat,
+  computeBackoffMs,
+  isTransientNetworkError,
+  parseRetryAfterMs,
   cleanTitle,
   clearAiTraces,
   distillFragment,
@@ -969,4 +973,86 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       store.closeAll();
     }
   });
+
+  it("classifies transient network errors and computes bounded backoff + Retry-After", () => {
+    const reset = new Error("fetch failed") as Error & { cause?: unknown };
+    reset.cause = { code: "ECONNRESET", message: "Client network socket disconnected before secure TLS connection was established" };
+    expect(isTransientNetworkError(reset)).toBe(true);
+    const und = new Error("fetch failed") as Error & { cause?: unknown };
+    und.cause = { code: "UND_ERR_SOCKET", message: "other side closed" };
+    expect(isTransientNetworkError(und)).toBe(true);
+    expect(isTransientNetworkError(new Error("HTTP 401 Unauthorized"))).toBe(false);
+    expect(AI_MAX_ATTEMPTS).toBeGreaterThanOrEqual(4);
+    expect(computeBackoffMs(1)).toBeGreaterThanOrEqual(1200);
+    expect(computeBackoffMs(2)).toBeGreaterThan(computeBackoffMs(1) - 400);
+    expect(computeBackoffMs(1, 5000)).toBeGreaterThanOrEqual(5000);
+    expect(computeBackoffMs(9)).toBeLessThanOrEqual(15_400);
+    expect(parseRetryAfterMs("2")).toBe(2000);
+    expect(parseRetryAfterMs(null)).toBe(0);
+    expect(parseRetryAfterMs("garbage")).toBe(0);
+  });
+
+  it("retries socket-reset requests with fresh attempts until the gateway recovers", async () => {
+    let hits = 0;
+    const mockServer = createServer(async (req, res) => {
+      hits += 1;
+      if (hits <= 2) {
+        // Simulate edge-gateway reset mid-handshake: kill the socket outright.
+        req.socket.destroy();
+        return;
+      }
+      for await (const _ch of req) { /* drain */ }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        model: "mock-retry",
+        choices: [{ finish_reason: "stop", message: { content: "重试后成功" } }],
+      }));
+    });
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+    try {
+      const addr = mockServer.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      const provider = {
+        id: "retry-mock", name: "RetryMock", preset: "custom" as const,
+        baseUrl: `http://127.0.0.1:${port}/v1`, model: "mock-retry",
+        apiKey: "sk-retry-test", enabled: true,
+      };
+      const out = await callChat(provider, [{ role: "user", content: "hi" }], {
+        timeoutMs: 60_000, label: "retry-recovery-test",
+      });
+      expect(out.text).toBe("重试后成功");
+      expect(hits).toBe(3);
+      const traces = listAiTraces();
+      const tr = traces.find((t) => t.label === "retry-recovery-test");
+      expect(tr?.attempts).toBe(3);
+    } finally {
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    }
+  }, 30_000);
+
+  it("gives up after max attempts on persistent resets with an actionable hint", async () => {
+    let hits = 0;
+    const mockServer = createServer((req) => {
+      hits += 1;
+      req.socket.destroy();
+    });
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+    try {
+      const addr = mockServer.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      const provider = {
+        id: "retry-mock2", name: "RetryMock2", preset: "custom" as const,
+        baseUrl: `http://127.0.0.1:${port}/v1`, model: "mock-retry",
+        apiKey: "sk-retry-test", enabled: true,
+      };
+      await expect(
+        callChat(provider, [{ role: "user", content: "hi" }], {
+          timeoutMs: 120_000, label: "retry-exhaust-test",
+        }),
+      ).rejects.toThrow(/已自动重试 4 次仍失败/);
+      expect(hits).toBe(AI_MAX_ATTEMPTS);
+    } finally {
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    }
+  }, 60_000);
 });

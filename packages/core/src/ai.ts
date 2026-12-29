@@ -251,6 +251,8 @@ export interface AiTraceEntry {
     totalTokens?: number;
   };
   error?: string;
+  /** 实际尝试次数（网络层重试：1 = 首发成功，>1 = 经历过断连/5xx 重试） */
+  attempts?: number;
 }
 
 const MAX_TRACES = 50;
@@ -290,6 +292,76 @@ export function clearAiTraces(): void {
   aiTraces.length = 0;
 }
 
+// ---------------------------------------------------------------------------
+// Transient network resilience — ECONNRESET / UND_ERR_SOCKET / TLS handshake
+// resets from edge gateways (e.g. opencode.ai via Cloudflare) are common and
+// recoverable: the request never reached the model, so retrying with a FRESH
+// socket + exponential backoff is safe and effective. Body-phase resets
+// (headers received, body cut) are also retried — a generation call has no
+// server-side side effects to duplicate beyond the (cheap) re-generation.
+// ---------------------------------------------------------------------------
+
+/** Max network attempts per call (1 initial + up to 3 retries). */
+export const AI_MAX_ATTEMPTS = 4;
+
+const TRANSIENT_NETWORK_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "ENETUNRESET",
+  "ENETDOWN",
+  "EHOSTDOWN",
+  "EAI_AGAIN",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_DESTROYED",
+]);
+
+/** Extract a network error code by walking the cause chain (undici nests it). */
+export function getNetworkErrorCode(err: unknown): string | undefined {
+  let cur: unknown = err;
+  for (let depth = 0; depth < 5 && cur && typeof cur === "object"; depth++) {
+    const rec = cur as { code?: unknown; cause?: unknown };
+    if (typeof rec.code === "string" && rec.code) return rec.code;
+    cur = rec.cause;
+  }
+  return undefined;
+}
+
+/** True for failures where refiring the request can plausibly succeed. */
+export function isTransientNetworkError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = getNetworkErrorCode(err);
+  if (code && TRANSIENT_NETWORK_CODES.has(code)) return true;
+  const name = (err as { name?: string }).name ?? "";
+  if (name === "AbortError") return false; // our own deadline — handled separately
+  const message = [
+    (err as { message?: string }).message ?? "",
+    ((err as { cause?: { message?: string } }).cause?.message ?? ""),
+  ].join(" ");
+  return /fetch failed|network|socket|terminated|TLS|handshake|ECONNRESET|ETIMEDOUT|EPIPE/i.test(message);
+}
+
+/** Parse a Retry-After header (delta-seconds or HTTP-date) into ms. */
+export function parseRetryAfterMs(value: string | null | undefined, now = Date.now()): number {
+  if (!value) return 0;
+  const secs = Number(value.trim());
+  if (Number.isFinite(secs) && secs >= 0) return Math.round(secs * 1000);
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - now) : 0;
+}
+
+/** Exponential backoff (1.2s × 2^n, capped) + jitter, honoring Retry-After. */
+export function computeBackoffMs(attempt: number, retryAfterMs = 0): number {
+  const exp = Math.min(15_000, 1200 * 2 ** Math.max(0, attempt - 1));
+  const jittered = exp + Math.floor(Math.random() * 400);
+  return Math.max(jittered, Math.min(30_000, retryAfterMs));
+}
+
 export async function callChat(
   provider: ModelProvider,
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
@@ -316,12 +388,10 @@ export async function callChat(
     // keep raw string
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    options.timeoutMs ?? 60_000,
-  );
   const started = Date.now();
+  const totalTimeoutMs = options.timeoutMs ?? 60_000;
+  const deadline = started + totalTimeoutMs;
+  let attemptsMade = 0;
   const systemText = messages
     .filter((m) => m.role === "system")
     .map((m) => m.content)
@@ -351,6 +421,11 @@ export async function callChat(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "User-Agent": "novelos-workbench/0.2.0",
+    // Force a fresh TCP/TLS connection per attempt: reusing a pooled
+    // keep-alive socket that the edge gateway already half-closed is the
+    // classic cause of "ECONNRESET before secure TLS connection was
+    // established". Node's undici fetch honors Connection: close.
+    Connection: "close",
   };
   if (provider.apiKey.trim()) {
     headers.Authorization = `Bearer ${provider.apiKey.trim()}`;
@@ -372,31 +447,62 @@ export async function callChat(
   if (options.maxTokens) body.max_tokens = options.maxTokens;
   if (options.jsonMode) body.response_format = { type: "json_object" };
 
-  const makeRequest = async () =>
-    fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+  const payload = JSON.stringify(body);
 
   try {
-    let res: Response;
-    try {
-      res = await makeRequest();
-    } catch (firstNetErr) {
-      if ((firstNetErr as Error).name === "AbortError") throw firstNetErr;
-      // One short automatic retry for transient upstream resets (ECONNRESET / UND_ERR_SOCKET / fetch failed)
-      await new Promise((r) => setTimeout(r, 1200));
-      res = await makeRequest();
+    let res: Response | undefined;
+    let rawText = "";
+    let lastNetErr: unknown;
+    for (let attempt = 1; attempt <= AI_MAX_ATTEMPTS; attempt++) {
+      attemptsMade = attempt;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error(
+          `调用 ${provider.name} 超时（>${Math.round(totalTimeoutMs / 1000)}s，已尝试 ${attemptsMade} 次）。`,
+        );
+      }
+      const controller = new AbortController();
+      const attemptTimer = setTimeout(() => controller.abort(), remaining);
+      try {
+        res = await fetch(endpoint, {
+          method: "POST",
+          headers,
+          body: payload,
+          signal: controller.signal,
+        });
+        // 429 / 5xx from the gateway: back off (honoring Retry-After) and retry.
+        if ((res.status === 429 || res.status >= 500) && attempt < AI_MAX_ATTEMPTS) {
+          const waitMs = computeBackoffMs(
+            attempt,
+            parseRetryAfterMs(res.headers.get("retry-after")),
+          );
+          try {
+            await res.body?.cancel();
+          } catch {
+            // body already gone — fresh socket anyway (Connection: close)
+          }
+          const sleepMs = Math.min(waitMs, Math.max(0, deadline - Date.now()));
+          if (sleepMs > 0) await new Promise((r) => setTimeout(r, sleepMs));
+          continue;
+        }
+        rawText = await res.text();
+        break;
+      } catch (netErr) {
+        lastNetErr = netErr;
+        if ((netErr as Error).name === "AbortError") throw netErr; // deadline hit
+        if (!isTransientNetworkError(netErr) || attempt >= AI_MAX_ATTEMPTS) throw netErr;
+        const waitMs = Math.min(
+          computeBackoffMs(attempt),
+          Math.max(0, deadline - Date.now()),
+        );
+        if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+        // loop: next attempt uses a brand-new socket (Connection: close)
+      } finally {
+        clearTimeout(attemptTimer);
+      }
     }
-
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
-      await new Promise((r) => setTimeout(r, 1200));
-      res = await makeRequest();
-    }
-
-    const rawText = await res.text();
+    if (!res) throw (lastNetErr as Error) ?? new Error("fetch failed");
+    trace.attempts = attemptsMade;
     if (!res.ok) {
       let detail = rawText.slice(0, 300);
       try {
@@ -500,15 +606,20 @@ export async function callChat(
       trace.error = timeoutErr.message;
       throw timeoutErr;
     }
-    const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
-    const causeDetail = cause?.code || cause?.message
-      ? `（底层原因：${[cause.code, cause.message].filter(Boolean).join(" / ")}）`
-      : "";
-    const msg = `${(err as Error)?.message ?? String(err)}${causeDetail}`;
+    const netCode = getNetworkErrorCode(err);
+    const causeMsg = (err as { cause?: { message?: string } })?.cause?.message;
+    const causeDetail =
+      netCode || causeMsg
+        ? `（底层原因：${[netCode, causeMsg].filter(Boolean).join(" / ")}）`
+        : "";
+    const retryHint =
+      isTransientNetworkError(err) && attemptsMade > 1
+        ? `（已自动重试 ${attemptsMade} 次仍失败：多为网络握手被重置或网关短时不可用，请求未送达模型、不会重复计费；请稍后重试，或检查代理/VPN/网络，或改用其他 Base URL/模型）`
+        : "";
+    const msg = `${(err as Error)?.message ?? String(err)}${causeDetail}${retryHint}`;
+    if (attemptsMade > 0) trace.attempts = attemptsMade;
     trace.error = msg;
     throw causeDetail ? new Error(msg) : err;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 

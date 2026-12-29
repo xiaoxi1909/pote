@@ -155,16 +155,47 @@ async function browserChat(
   browserTraces.unshift(trace);
   if (browserTraces.length > 50) browserTraces.length = 50;
 
-  let res: Response;
-  try {
-    res = await fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-    });
-  } catch (err) {
+  // Browser-direct retry: transient resets/5xx get up to 3 fresh attempts
+  // with exponential backoff (browsers manage their own connection pool, so
+  // a retry simply fires a brand-new request). Per-attempt 180s abort keeps
+  // a hung socket from blocking the UI forever.
+  const BROWSER_MAX_ATTEMPTS = 3;
+  const payload = JSON.stringify(body);
+  let res: Response | undefined;
+  let rawText = "";
+  let attemptsMade = 0;
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= BROWSER_MAX_ATTEMPTS; attempt++) {
+    attemptsMade = attempt;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 180_000);
+    try {
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: payload,
+        signal: ctrl.signal,
+      });
+      if ((res.status === 429 || res.status >= 500) && attempt < BROWSER_MAX_ATTEMPTS) {
+        try { await res.body?.cancel(); } catch { /* ignore */ }
+        await new Promise((r) => setTimeout(r, 1200 * 2 ** (attempt - 1)));
+        continue;
+      }
+      rawText = await res.text();
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= BROWSER_MAX_ATTEMPTS) break;
+      await new Promise((r) => setTimeout(r, 1200 * 2 ** (attempt - 1)));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  if (attemptsMade > 1) trace.attempts = attemptsMade;
+  if (!res) {
+    const baseMsg = (lastErr as Error)?.message ?? "fetch failed";
     const wrapped = new Error(
-      `浏览器直连 ${endpoint} 失败（通常是目标服务商未开启 CORS 跨域或网络不可达）：${(err as Error).message}。你也可以切到本地运行（git pull 后 npm start）。`,
+      `浏览器直连 ${endpoint} 失败（已尝试 ${attemptsMade} 次：${baseMsg}；通常是目标服务商未开启 CORS 跨域、网络握手被重置或网关短时不可用）。请稍后重试、检查网络，或切到本地运行（git pull 后 npm start）。`,
     );
     trace.status = "error";
     trace.finishedAt = new Date().toISOString();
@@ -172,8 +203,6 @@ async function browserChat(
     trace.error = wrapped.message;
     throw wrapped;
   }
-
-  const rawText = await res.text();
   if (!res.ok) {
     let detail = rawText.slice(0, 260);
     try {

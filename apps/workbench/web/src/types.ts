@@ -286,6 +286,7 @@ export interface ChapterCraftReport {
 }
 
 export interface AiTraceEntry {
+  attempts?: number;
   id: string;
   startedAt: string;
   startedMs: number;
