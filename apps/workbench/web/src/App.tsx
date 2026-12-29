@@ -181,6 +181,9 @@ export function App() {
       anchor: string;
       twist: string;
       freshnessScore: number;
+      engine?: string;
+      cost?: string;
+      escalationAxis?: string;
       verdict: string;
       killed: boolean;
     }>;
@@ -195,6 +198,9 @@ export function App() {
       anchor: string;
       twist: string;
       freshnessScore: number;
+      engine?: string;
+      cost?: string;
+      escalationAxis?: string;
       verdict: string;
       killed: boolean;
     }>;
@@ -622,7 +628,7 @@ export function App() {
         body: JSON.stringify({
           genres: selectedGenres.length > 0 ? selectedGenres : ["都市脑洞", "玄幻脑洞"],
           count: 15,
-          avoidAnchors: seenWildAnchors.slice(-36),
+          avoidAnchors: seenWildAnchors.slice(-72),
           ...(selectedEmotions.length > 0 ? { emotionKeys: selectedEmotions } : {}),
           ...(selectedBrainholeModes.length > 0 ? { brainholeModes: selectedBrainholeModes } : {}),
           moodHint: extraMood ?? moodHint,
@@ -630,12 +636,12 @@ export function App() {
       });
       setWildResult(res);
       setSeenWildAnchors((prev) => [
-        ...prev.slice(-30),
+        ...prev.slice(-60),
         ...res.fresh.map((x) => x.anchor),
         ...res.killed.map((x) => x.anchor),
       ]);
       showToast(
-        `撞出 ${res.fresh.length + res.killed.length} 条超短火种 → 毒舌责编已毙掉 ${res.killed.length} 条老梗/平庸货，留下 ${res.fresh.length} 条新鲜火种！`,
+        `撞出 ${res.fresh.length + res.killed.length} 条火种 → 100 章拷问已毙掉 ${res.killed.length} 条没引擎的废卡，留下 ${res.fresh.length} 条能扩成书的！`,
         "ok",
       );
     } catch (err) {
@@ -1543,14 +1549,21 @@ export function App() {
                           </div>
                           <span
                             className={`badge ${w.freshnessScore >= 8 ? "sage" : ""}`}
-                            title="独立毒舌责编给出的新鲜度评分（1-10）"
+                            title="独立毒舌责编按「100 章拷问」给出的可用性评分（1-10）：主角主动性/冲突再生/代价咬人/升级地图四问全过才允许 ≥6"
                           >
-                            新鲜 {w.freshnessScore}/10
+                            可用性 {w.freshnessScore}/10
                           </span>
                         </div>
                         <div style={{ fontSize: 14, lineHeight: 1.65, fontWeight: 500 }}>
                           {w.spark}
                         </div>
+                        {(w.engine || w.cost || w.escalationAxis) && (
+                          <div style={{ fontSize: 11.5, color: "var(--ink-soft)", lineHeight: 1.55 }}>
+                            {w.engine && <div><strong style={{ color: "var(--ink)" }}>引擎（主角每章亲手做什么）：</strong>{w.engine}</div>}
+                            {w.cost && <div><strong style={{ color: "var(--ink)" }}>代价（怎么咬人）：</strong>{w.cost}</div>}
+                            {w.escalationAxis && <div><strong style={{ color: "var(--ink)" }}>升级轴（100 章去哪）：</strong>{w.escalationAxis}</div>}
+                          </div>
+                        )}
                         {w.firstAction && (
                           <div
                             style={{

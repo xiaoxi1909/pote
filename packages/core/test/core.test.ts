@@ -870,9 +870,12 @@ describe("@novelos/core multi-model config & spark seeds", () => {
               sparks: Array.from({ length: 8 }, (_, idx) => ({
                 index: idx,
                 hookLabel: idx === 0 ? "老梗倒计时" : `新画面${idx}`,
+                engine: `每次被围攻就亲手复刻对方一招并当场反杀`,
+                cost: `每次复刻都会失去半日记忆且随境界加重`,
+                escalationAxis: `村镇起步到王朝边军再打进禁区遗迹`,
                 spark:
                   idx === 0
-                    ? "头顶突然飘出寿命倒计时，还欠费五十年。"
+                    ? "头顶突然飘出寿命倒计时，还欠费五十年根本活不了。"
                     : `一段完全新鲜的第${idx}号反常画面，留白钩住想象力。`,
                 firstAction: `第${idx}天主角当场试探出第一笔好处。`,
               })),
@@ -880,9 +883,15 @@ describe("@novelos/core multi-model config & spark seeds", () => {
           : JSON.stringify({
               reviews: Array.from({ length: 8 }, (_, idx) => ({
                 index: idx,
-                freshnessScore: idx === 0 ? 3 : 8,
+                // idx0: classic cliché kill. idx1: high headline score but Q1 fails
+                // (passive spectator) — the v7 mechanical gate must still kill it.
+                freshnessScore: idx === 0 ? 3 : idx === 1 ? 9 : 8,
                 killed: idx === 0,
-                verdict: idx === 0 ? "陈年倒计时老梗，毙掉" : "反差鲜活，留着",
+                qActive: idx !== 1,
+                qRegen: idx !== 0,
+                qCost: true,
+                qScale: true,
+                verdict: idx === 0 ? "陈年倒计时老梗，毙掉" : idx === 1 ? "画面很炸" : "四问全过，留着",
               })),
             });
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -908,10 +917,15 @@ describe("@novelos/core multi-model config & spark seeds", () => {
         },
         { genres: ["都市脑洞", "玄幻脑洞"], count: 8 },
       );
-      expect(res.fresh.length).toBe(7);
-      expect(res.killed.length).toBe(1);
-      expect(res.killed[0]?.hookLabel).toBe("老梗倒计时");
-      expect(res.killed[0]?.freshnessScore).toBe(3);
+      expect(res.fresh.length).toBe(6);
+      expect(res.killed.length).toBe(2);
+      expect(res.killed.map((k) => k.hookLabel)).toContain("老梗倒计时");
+      expect(res.killed.map((k) => k.hookLabel)).toContain("新画面1");
+      const gated = res.killed.find((k) => k.hookLabel === "新画面1");
+      expect(gated?.freshnessScore).toBeLessThanOrEqual(5);
+      expect(gated?.verdict).toContain("Q1主角不主动");
+      expect(gated?.engine).toContain("复刻");
+      expect(res.fresh[0]?.escalationAxis).toContain("禁区");
       expect(callCount).toBe(2);
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
