@@ -708,6 +708,20 @@ function salvageArrayElements(raw: string): unknown | null {
   return keyMatch?.[1] ? { [keyMatch[1]]: elements } : elements;
 }
 
+/** Compact one-line summary of a structured-output failure (Zod issues or raw message). */
+export function summarizeStructuredError(err: unknown): string {
+  const issues = (err as { issues?: unknown })?.issues;
+  if (Array.isArray(issues) && issues.length > 0) {
+    const parts = issues.slice(0, 3).map((raw) => {
+      const issue = raw as { path?: unknown[]; code?: string; message?: string };
+      const path = Array.isArray(issue.path) && issue.path.length > 0 ? issue.path.join(".") : "(root)";
+      return `${path}: ${issue.code ?? issue.message ?? "invalid"}`;
+    });
+    return parts.join("; ") + (issues.length > 3 ? ` 等共${issues.length}处` : "");
+  }
+  return ((err as Error)?.message ?? String(err)).slice(0, 160);
+}
+
 export async function callStructured<T>(
   provider: ModelProvider,
   system: string,
@@ -784,7 +798,7 @@ export async function callStructured<T>(
         { role: "assistant", content: first.text },
         {
           role: "user",
-          content: `上一条输出未通过 JSON 结构校验，错误：${(firstErr as Error).message.slice(0, 400)}。\n请严格修复并只输出合法 JSON，注意每个字符串都要正常闭合、数组元素用逗号分隔、整体以 } 结尾。`,
+          content: `上一条输出未通过 JSON 结构校验，错误：${summarizeStructuredError(firstErr)}。\n请严格修复并只输出合法 JSON，注意每个字符串都要正常闭合、数组元素用逗号分隔、整体以 } 结尾，超长字段请主动缩短。`,
         },
       ],
       { ...options, temperature: 0.2, jsonMode: false },
@@ -806,7 +820,7 @@ export async function callStructured<T>(
         };
       } catch {
         throw new Error(
-          `模型「${provider.name}」${options.label ? `（${options.label}）` : ""}连续两次返回无法解析的 JSON（${(retryErr as Error).message.slice(0, 160)}）。通常是输出被截断或引号未转义——请稍后重试；若反复出现，请减少单次条数或换用输出更稳的模型。`,
+          `模型「${provider.name}」${options.label ? `（${options.label}）` : ""}连续两次未通过结构校验（${summarizeStructuredError(retryErr)}）。通常是输出被截断、字段超长或引号未转义——请稍后重试；若反复出现，请减少单次条数或换用更稳的模型。`,
         );
       }
     }

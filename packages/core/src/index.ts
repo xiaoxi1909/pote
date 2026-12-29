@@ -69,6 +69,7 @@ export {
   clearAiTraces,
   extractJsonBlock,
   salvageTruncatedJson,
+  summarizeStructuredError,
   getChatEndpoint,
   getProviderForRole,
   isProviderConfigured,

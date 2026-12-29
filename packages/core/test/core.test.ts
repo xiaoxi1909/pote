@@ -28,6 +28,7 @@ import {
   extractChapterBookkeeping,
   extractJsonBlock,
   salvageTruncatedJson,
+  summarizeStructuredError,
   extractNumericLedger,
   findNounLeaks,
   formatNovelParagraphs,
@@ -235,6 +236,16 @@ describe("@novelos/core multi-model config & spark seeds", () => {
     expect(salvaged.ledgers.map((x) => x.index)).toEqual([0, 1]);
     expect(salvageTruncatedJson('{"a":{"b":[1,2,3')).toEqual({ a: { b: [1, 2, 3] } });
     expect(salvageTruncatedJson("根本不是JSON")).toBeNull();
+    expect(
+      summarizeStructuredError({
+        issues: [
+          { path: ["ledgers", 0, "seat"], code: "too_big" },
+          { path: ["ledgers", 1, "assetLedger"], code: "too_big" },
+          { path: ["ledgers", 2, "seat"], code: "too_big" },
+          { path: ["ledgers", 3, "seat"], code: "too_big" },
+        ],
+      }),
+    ).toBe("ledgers.0.seat: too_big; ledgers.1.assetLedger: too_big; ledgers.2.seat: too_big 等共4处");
   });
 
   it("rolls orthogonal hard seeds while respecting locked seeds", () => {
@@ -916,9 +927,9 @@ describe("@novelos/core multi-model config & spark seeds", () => {
               boon: `保底得到第${g}号承包席位与入门资格人人可用`,
               bane: `每次使用都被记录在案且上限永远锁在低位受限`,
               witness: `坊市直播弹幕与围观人群`,
-              assetLedger: `第${g}号情报档案库只增不减可兑换线索`,
+              assetLedger: `第${g}号情报档案库只增不减，每判定一条真情报就新增一页档案，档案可查阅可兑换线索也可当作谈判筹码永久保存供后续调动并能逐页解锁更高级别的坊市内幕与跨城情报网络资源`,
               opponentInterest: `坊市行会想收编这份档案再向各方抽成渔利`,
-              seat: `新登记的外来承包商`,
+              seat: `新登记的外来承包商名义上归坊市行会管理实际上靠自己接单谋生受到行会份额制度层层约束盘剥随时可能被除名失去席位与靠山只能重新开始并背负登记债务`,
             };
           }),
         });
@@ -1007,6 +1018,7 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       // v9: 2 ledger + 2 derive + 1 critic = 5 calls; ledger fields ride on every kept card
       expect(callCount).toBe(5);
       expect(res.fresh.every((f) => f.boon.length > 0 && f.witness.length > 0 && f.assetLedger.length > 0)).toBe(true);
+      expect(res.fresh.every((f) => f.assetLedger.length <= 150 && f.seat.length <= 150)).toBe(true);
       expect(res.fresh.every((f) => typeof f.noveltyScore === "number" && typeof f.longevityScore === "number")).toBe(true);
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));

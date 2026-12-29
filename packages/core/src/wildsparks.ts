@@ -395,19 +395,27 @@ export function rollWildCollisions(
   return out;
 }
 
+// Free-text fields truncate instead of rejecting: a verbose model must not
+// get a whole batch killed for writing an 80-char seat on a 70-char limit.
+const capped = (min: number, cap: number) =>
+  z
+    .string()
+    .min(min)
+    .transform((v) => (v.length > cap ? v.slice(0, cap) : v));
+
 const LedgerBatchSchema = z.object({
   ledgers: z
     .array(
       z.object({
         index: z.number().int().min(0),
-        genre: z.string().min(1).max(20),
-        worldOrder: z.string().min(12).max(120),
-        boon: z.string().min(8).max(90),
-        bane: z.string().min(8).max(90),
-        witness: z.string().min(4).max(70),
-        assetLedger: z.string().min(4).max(70),
-        opponentInterest: z.string().min(8).max(100),
-        seat: z.string().min(4).max(70),
+        genre: capped(1, 20),
+        worldOrder: capped(10, 170),
+        boon: capped(6, 140),
+        bane: capped(6, 140),
+        witness: capped(4, 110),
+        assetLedger: capped(4, 150),
+        opponentInterest: capped(6, 160),
+        seat: capped(4, 150),
       }),
     )
     .min(1),
@@ -418,14 +426,14 @@ const RawSparkBatchSchema = z.object({
     .array(
       z.object({
         index: z.number().int().min(0),
-        hookLabel: z.string().min(1).max(20),
-        genre: z.string().min(1).max(20),
-        flavor: z.string().min(1).max(14),
-        engine: z.string().min(8).max(72),
-        cost: z.string().min(8).max(72),
-        escalationAxis: z.string().min(8).max(80),
-        spark: z.string().min(20).max(140),
-        firstAction: z.string().min(1).max(70),
+        hookLabel: capped(1, 24),
+        genre: capped(1, 20),
+        flavor: capped(1, 16),
+        engine: capped(6, 95),
+        cost: capped(6, 95),
+        escalationAxis: capped(6, 115),
+        spark: capped(16, 150),
+        firstAction: capped(1, 95),
       }),
     )
     .min(1),
@@ -444,8 +452,8 @@ const CriticBatchSchema = z.object({
         qRegen: z.boolean().default(false),
         qCost: z.boolean().default(false),
         qScale: z.boolean().default(false),
-        evidence: z.string().default(""),
-        verdict: z.string().min(1).max(80),
+        evidence: z.string().default("").transform((v) => (v.length > 60 ? v.slice(0, 60) : v)),
+        verdict: capped(1, 95),
       }),
     )
     .min(1),
@@ -473,6 +481,7 @@ const LEDGER_SYSTEM_V9 = `你是资深连载作者，先设计「世界账本」
 - 禁止把升级写成地名清单。
 - 严守 USER 给的赛道边界与时代质感，不得串赛道。
 【作者的尺子】USER 里若有作者亲手选中的卡，学它们账本的成色（结构可学、内容不可抄）；若有作者亲手毙掉的卡，避开它们的毛病（尤其身体钱包模板）。
+每项写短句不要展开解释：worldOrder ≤80字，其余每项 ≤50字。
 返回严格 JSON：{"ledgers":[{"index":0,"genre":"所属赛道（USER清单之一）","worldOrder":"……","boon":"……","bane":"……","witness":"……","assetLedger":"……","opponentInterest":"……","seat":"……"}]}。`;
 
 // v9 第二段：从冻结账本派生卡面。主角动作以脑力/社交/经营动词为主。
@@ -488,6 +497,7 @@ const DERIVE_SYSTEM_V9 = `你是资深连载主笔。现在按给定的「世界
 1. 主角是操作规则的人，不是观众；允许借力，但每次借力他本人必须亲手付判断、动作或风险。
 2. 句式别复读：不要每条都「越X越Y」、不要每条都「我在……却……」。
 3. 严守账本，不得在派生时偷换世界观；账本没写的东西不要乱加新势力。
+长度预算：engine 与 cost 各 ≤60字，escalationAxis ≤70字，spark 24-62字，firstAction 12-40字。
 返回严格 JSON：{"sparks":[{"index":0,"hookLabel":"……","genre":"……","flavor":"……","engine":"……","cost":"……","escalationAxis":"……","spark":"……","firstAction":"……"}]}，index 与账本一一对应。`;
 
 // v9 第三段：独立责编先审账本自洽，再过 100 章拷问。无杀卡配额。
