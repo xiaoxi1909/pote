@@ -18,6 +18,7 @@ import {
   blindReadChapter,
   AI_MAX_ATTEMPTS,
   callChat,
+  callStructured,
   computeBackoffMs,
   isTransientNetworkError,
   parseRetryAfterMs,
@@ -616,6 +617,70 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(listAiTraces().length).toBe(0);
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    }
+  });
+
+  it("harvests schema-valid JSON from reasoning_content when content is empty, and escalates retries when reasoning stalls repeatedly", async () => {
+    const { z } = await import("zod");
+    const schema = z.object({ items: z.array(z.object({ index: z.number(), label: z.string().min(1) })).min(1) });
+    const providerFor = (port: number): ModelProvider => ({
+      id: "empty-test", name: "Empty Test", preset: "deepseek",
+      baseUrl: `http://127.0.0.1:${port}/v1`, model: "deepseek-v4.1-flash",
+      apiKey: "test-key", enabled: true,
+    });
+    const listen = async (handler: (callNo: number, body: string) => unknown) => {
+      let callNo = 0;
+      const bodies: string[] = [];
+      const server = createServer(async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const ch of req) chunks.push(ch as Buffer);
+        callNo += 1;
+        bodies.push(Buffer.concat(chunks).toString("utf-8"));
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(handler(callNo, bodies[bodies.length - 1]!)));
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const addr = server.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      return { server, port, bodies, calls: () => callNo };
+    };
+    const reasoningOnly = (reasoning: string) => ({
+      model: "deepseek-v4.1-flash",
+      usage: { prompt_tokens: 10, completion_tokens: 5193, total_tokens: 5203 },
+      choices: [{ finish_reason: "stop", message: { reasoning_content: reasoning, content: "" } }],
+    });
+    const okJson = (label: string) => ({
+      model: "deepseek-v4.1-flash",
+      usage: { prompt_tokens: 10, completion_tokens: 120, total_tokens: 130 },
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ items: [{ index: 0, label }] }) } }],
+    });
+
+    // Case A: every reply is reasoning-only, but reasoning embeds valid JSON -> harvest, no successful content call needed.
+    {
+      const h = await listen(() => reasoningOnly('草稿如下：{"items":[{"index":0,"label":"从推理收获"}]} 然后就停了'));
+      try {
+        const res = await callStructured(providerFor(h.port), "sys", "user", schema, { maxTokens: 4096, timeoutMs: 30_000 });
+        expect(res.data.items[0]!.label).toBe("从推理收获");
+        expect(h.calls()).toBe(1); // harvested on first failure, zero wasted retries
+      } finally { await new Promise<void>((r) => h.server.close(() => r())); }
+    }
+
+    // Case B: reasoning-only twice (jsonMode + plain retry 1), third plain attempt returns real JSON.
+    // Retries must escalate max_tokens and drop temperature.
+    {
+      const h = await listen((n) => (n <= 2 ? reasoningOnly("长篇推理但是没有正文……") : okJson("重试成功")));
+      try {
+        const res = await callStructured(providerFor(h.port), "sys", "user", schema, { maxTokens: 4096, temperature: 1.0, timeoutMs: 30_000 });
+        expect(res.data.items[0]!.label).toBe("重试成功");
+        expect(h.calls()).toBe(3);
+        const maxTokensSeen = h.bodies.map((b) => (JSON.parse(b) as { max_tokens?: number }).max_tokens ?? 0);
+        expect(maxTokensSeen[1]).toBeGreaterThanOrEqual(16_384);
+        expect(maxTokensSeen[2]).toBeGreaterThan(maxTokensSeen[1]!);
+        const tempsSeen = h.bodies.map((b) => (JSON.parse(b) as { temperature?: number }).temperature ?? -1);
+        expect(tempsSeen[1]).toBeLessThanOrEqual(0.7);
+        expect(tempsSeen[2]).toBeLessThanOrEqual(0.4);
+        expect(h.bodies[1]).toContain("直接输出 JSON正文本身");
+      } finally { await new Promise<void>((r) => h.server.close(() => r())); }
     }
   });
 

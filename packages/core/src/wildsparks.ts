@@ -705,7 +705,7 @@ export async function generateWildSparks(
 
     const seedRes = await callStructured(provider, SEED_SYSTEM_V12, seedUser, SeedBatchSchema, {
       temperature: 1.0,
-      maxTokens: 4096,
+      maxTokens: 12288,
       timeoutMs: 120_000,
       label: `野火种盲盒v12 ① 真脑洞种子（第 ${b + 1}/${batches} 批 · ${n} 条）`,
     });
@@ -731,7 +731,7 @@ export async function generateWildSparks(
 
     const ledgerRes = await callStructured(provider, LEDGER_SYSTEM_V12, ledgerUser, LedgerBatchSchema, {
       temperature: 0.9,
-      maxTokens: 8192,
+      maxTokens: 16384,
       timeoutMs: 120_000,
       label: `野火种盲盒v12 ② 借底座+账本补灵感层（第 ${b + 1}/${batches} 批 · ${n} 条）`,
     });
@@ -761,7 +761,7 @@ export async function generateWildSparks(
 
     const deriveRes = await callStructured(provider, DERIVE_SYSTEM_V12, deriveUser, RawSparkBatchSchema, {
       temperature: 0.85,
-      maxTokens: 8192,
+      maxTokens: 16384,
       timeoutMs: 120_000,
       label: `野火种盲盒v12 ③ 种子+账本派生卡面（第 ${b + 1}/${batches} 批）`,
     });
@@ -879,7 +879,7 @@ export async function generateWildSparks(
       CriticBatchSchema,
       {
         temperature: 0.15,
-        maxTokens: 8192,
+        maxTokens: 16384,
         timeoutMs: 120_000,
         label: `野火种盲盒v12 ④ 独立责编五维筛稿（第 ${ci + 1}/${criticChunks.length} 组 · ${chunk.length}条 · 无配额）`,
       },

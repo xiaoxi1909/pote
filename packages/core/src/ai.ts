@@ -576,9 +576,12 @@ export async function callChat(
             : reasoningLen > 0
               ? "模型只输出了推理内容未输出最终 JSON"
               : `响应结构摘要：${rawText.slice(0, 220)}`;
-      throw new Error(
+      const emptyErr = new Error(
         `模型「${provider.name}」返回了空内容（finish_reason=${finishReason}, completion_tokens=${outTokens}, reasoning_chars=${reasoningLen}；${hint}）。`,
-      );
+      ) as Error & { reasoning?: string; finishReason?: string };
+      if (reasoning) emptyErr.reasoning = reasoning;
+      emptyErr.finishReason = finishReason;
+      throw emptyErr;
     }
 
     const durationMs = Date.now() - started;
@@ -739,24 +742,82 @@ export async function callStructured<T>(
 
   // Try once with jsonMode; fall back cleanly if endpoint rejects response_format
   // or returns empty content (common on reasoning models when json_object stalls).
+  // Reasoning-only replies (finish_reason=stop, all tokens burned on
+  // reasoning_content) used to survive a single plain retry and reach the
+  // user verbatim. Escalate instead: harvest any schema-valid JSON already
+  // inside the reasoning text, then retry plain up to 3 times with a rising
+  // token budget and falling temperature, each time telling the model to
+  // emit the JSON body directly.
+  const harvestReasoning = (err: unknown): T | null => {
+    const reasoning = (err as { reasoning?: string })?.reasoning;
+    if (!reasoning) return null;
+    try {
+      return schema.parse(JSON.parse(extractJsonBlock(reasoning)) as unknown);
+    } catch {
+      try {
+        const salvaged = salvageTruncatedJson(reasoning);
+        return salvaged !== null ? schema.parse(salvaged) : null;
+      } catch {
+        return null;
+      }
+    }
+  };
+
   let first: ChatResult;
   try {
     first = await callChat(provider, messages, { ...options, jsonMode: true });
   } catch (err) {
     const msg = (err as Error).message;
+    const isEmptyReply = msg.includes("返回了空内容");
     const shouldRetryPlain =
       (msg.includes("HTTP 400") && msg.toLowerCase().includes("response_format")) ||
-      msg.includes("返回了空内容");
-    if (shouldRetryPlain) {
-      const bumpedMax =
-        options.maxTokens && options.maxTokens < 16_384 ? 16_384 : options.maxTokens;
-      first = await callChat(provider, messages, {
-        ...options,
-        ...(bumpedMax ? { maxTokens: bumpedMax } : {}),
-        jsonMode: false,
-      });
-    } else {
-      throw err;
+      isEmptyReply;
+    if (!shouldRetryPlain) throw err;
+    const harvested = harvestReasoning(err);
+    if (harvested !== null) {
+      return { data: harvested, latencyMs: 0, model: provider.model, providerName: provider.name };
+    }
+    let lastErr: unknown = err;
+    first = undefined as unknown as ChatResult;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const bumpedMax = Math.min(
+        32_768,
+        Math.max(options.maxTokens ?? 0, 16_384 * attempt),
+      );
+      const retryTemp = Math.min(options.temperature ?? 0.9, [0.7, 0.4, 0.2][attempt - 1]!);
+      try {
+        first = await callChat(
+          provider,
+          [
+            ...messages,
+            {
+              role: "user",
+              content:
+                "注意：上一次响应只输出了思考过程、没有输出最终内容。请跳过长篇推理，直接输出 JSON正文本身。",
+            },
+          ],
+          { ...options, temperature: retryTemp, maxTokens: bumpedMax, jsonMode: false },
+        );
+        lastErr = null;
+        break;
+      } catch (retryErr) {
+        lastErr = retryErr;
+        const harvestedRetry = harvestReasoning(retryErr);
+        if (harvestedRetry !== null) {
+          return {
+            data: harvestedRetry,
+            latencyMs: 0,
+            model: provider.model,
+            providerName: provider.name,
+          };
+        }
+        if (!(retryErr as Error).message.includes("返回了空内容")) break;
+      }
+    }
+    if (!first || lastErr !== null) {
+      throw new Error(
+        `模型「${provider.name}」${options.label ? `（${options.label}）` : ""}连续多次只输出推理内容、未输出最终 JSON（${summarizeStructuredError(lastErr)}）。已自动抬高输出预算并降低温度重试仍未恢复——请稍后重试，或给该角色换用非推理模型/更稳的模型。`,
+      );
     }
   }
 
@@ -801,7 +862,12 @@ export async function callStructured<T>(
           content: `上一条输出未通过 JSON 结构校验，错误：${summarizeStructuredError(firstErr)}。\n请严格修复并只输出合法 JSON，注意每个字符串都要正常闭合、数组元素用逗号分隔、整体以 } 结尾，超长字段请主动缩短。`,
         },
       ],
-      { ...options, temperature: 0.2, jsonMode: false },
+      {
+        ...options,
+        temperature: 0.2,
+        maxTokens: Math.min(32_768, Math.max(options.maxTokens ?? 0, 16_384)),
+        jsonMode: false,
+      },
     );
     try {
       return {
