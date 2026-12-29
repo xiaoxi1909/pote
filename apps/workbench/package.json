@@ -1,0 +1,23 @@
+{
+  "name": "@novelos/workbench",
+  "version": "0.2.0-m1",
+  "private": true,
+  "type": "module",
+  "description": "Primary standalone local-first AI Showrunner Workbench for NovelOS v2.",
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.server.json",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@novelos/core": "0.1.0-m0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "vite": "^8.4.6"
+  }
+}

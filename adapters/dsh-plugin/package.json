@@ -1,0 +1,10 @@
+{
+  "name": "@novelos/dsh-plugin",
+  "version": "0.1.0-m0",
+  "private": true,
+  "type": "module",
+  "description": "Ultra-thin DSH plugin adapter for NovelOS v2: 6 tools + 2 presets + status card deep-link only (planned for M4).",
+  "dependencies": {
+    "@novelos/core": "0.1.0-m0"
+  }
+}
