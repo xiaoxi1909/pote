@@ -153,7 +153,7 @@ export const StoryEventInputSchema = z.object({
   premise: z.string().max(500).default(""),
   action: z.string().trim().min(1).max(500),
   outcome: z.string().max(500).default(""),
-  delta: z.record(z.unknown()).default({}),
+  delta: z.record(z.string(), z.unknown()).default({}),
   witnesses: z.array(z.string().min(1)).default([]),
   secretHint: z.string().max(500).default(""),
   irreversible: z.boolean().default(false),
@@ -181,7 +181,7 @@ export const CandidateInputSchema = z.object({
   chapterId: z.string().min(1).nullable().default(null),
   chapterRev: z.number().int().min(1).nullable().default(null),
   type: z.enum(CANDIDATE_TYPES),
-  payload: z.record(z.unknown()),
+  payload: z.record(z.string(), z.unknown()),
   quoteAnchor: z.string().max(600).default(""),
   source: z.enum(CANDIDATE_SOURCES).default("manual"),
 });
