@@ -459,6 +459,8 @@ const CriticBatchSchema = z.object({
     .min(1),
 });
 
+type CriticReview = z.input<typeof CriticBatchSchema>["reviews"][number];
+
 // v9 第一段：世界账本。灵感的单位是关系设计（席位×双面规则×见证者），
 // 不是血肉道具。账本六项全部脱离主角自洽，冻结后才允许派生卡面。
 const LEDGER_SYSTEM_V9 = `你是资深连载作者，先设计「世界账本」再谈主角。每条账本必须脱离主角自转：主角不存在，这个世界照样运转、照样追逐利益。
@@ -468,13 +470,18 @@ const LEDGER_SYSTEM_V9 = `你是资深连载作者，先设计「世界账本」
 - 「witness」见证者：谁在场观看、放大、误读主角的每次操作（直播弹幕、制度机器、群众投票、宿敌组织、当地习俗……）。必须具体到一个社会实体，不许写「追兵」。
 - 「assetLedger」资产总账：只增不减的资产名（词条库、情报网、声望、信徒、档案、人脉、星数……），必须能被主角调动并兑换出新选择。禁止用伤害、裂痕、倒计时这类递减向死账充当总账。
 - 「opponentInterest」对手利益：主要对手势力自己的利益逻辑——他们想收什么、怕什么、为什么暂时容忍或利用主角。没有利益逻辑的对手只是假人。
-- 「seat」主角席位：主角被这个秩序定位成什么（新人、承包商、通缉者、吉祥物、活档案、守夜人……），与秩序的摩擦点在哪。
+- 「seat」主角席位：主角被这个秩序定位成什么（新人、承包商、通缉者、吉祥物、活档案、守夜人……），并写清他自己想要什么、怕什么（欲望与软肋），以及与秩序的摩擦点。不许只写登记身份。
 【结构模式】选用或组合，内容必须全新，不得复刻已发表作品的现成设定（轮回保送、系统抹杀等）：
 模式一 上下限双锁：保底得到顶级位置，但同一规则锁死上限。
 模式二 行为条件：力量只在做出特定姿势或选择时生效，破功即失，环境持续逼他破功。
 模式三 取舍架构：每次使用规则必须多选一，放弃的选项折成另一种资产。
 模式四 条件触发：力量绑定天气、场合或身份时段，错时就得藏着演。
 模式五 制度接盘：每次使用都引来组织收编与放大，个人麻烦升级成势力博弈。
+【多样性硬令】（上一版的教训：整盒塌缩成「无籍者被登记收编」单一模子，与身体钱包同等不合格）
+- 见证者类型必须轮换：直播弹幕、群众围观投票、制度机器自动记录、宿敌组织误读、市场竞价见证、神怪长辈旁观、同行规则裁判……每批账本的见证者类型各不相同；「当众登记抄录入册」只是制度机器一类，整批最多一条。
+- 资产形态必须轮换：能力库（词条/技能）、情报网、声望人气、地盘产业、道具库存、关系人脉、称号成就……每批不得重复同一种；名册簿籍只是其中一类。
+- 对手利益必须轮换：「收编抽成」只是其一，也可以是竞争取代、揭穿要挟、借主角打对手、与主角交易博弈、替主角背锅洗白……每批不得重复。
+- 主角席位高低错位必须混杂：高位开局（满级强者、大佬、神明视角）、中位经营者（承包商、店主、带队者）、低位逆袭者（无籍、苦力、囚徒）、错位者（小孩、社畜、反派身份）四类中每盒至少出现三类。禁止整盒全是低位憋屈开局。
 【禁令】
 - 禁止以身体改造、器官付出、血肉计价作为规则核心（身体当钱包是废模板）。
 - 禁止只有主角一人的世界；禁止对手只是「追兵已破门」式工具人。
@@ -491,7 +498,7 @@ const DERIVE_SYSTEM_V9 = `你是资深连载主笔。现在按给定的「世界
 - 「cost」代价取自账本的坏消息面，按章内咬人的方式写清：什么时候触发、失去什么（身份、秘密、机会、人设纪律、时间、暴露风险）、随资产扩大如何变重。空话不合格。
 - 「escalationAxis」升级 = 世界反应强度递增（个人麻烦→组织介入→制度收编→势力博弈），叠加资产总账扩大后解锁的新选择；必须与对手利益咬合，禁止地名清单。
 - 「spark」一句话卖点，必须同时看得出主角席位、双面规则和对手利益，不许只剩一个猎奇画面。
-- 「firstAction」第 1 章死局或错位瞬间，主角亲手的第一步，并且当场要有见证者反应（围观、误读或制度记录）；要有肉疼压迫，禁止纯偷占便宜开局。
+- 「firstAction」第 1 章死局或错位瞬间，主角亲手的第一步，并且当场要有可感的见证者反应（震惊破防、全员误读脑补、竞价抢夺、制度当场变脸皆可，不要只写例行登记抄录）；要有肉疼压迫或强反差笑点，禁止纯偷占便宜开局。
 - 「hookLabel」3-7 字短标签；「flavor」气质标签自选（≤10字）；「genre」沿用账本的赛道。
 【硬规则】
 1. 主角是操作规则的人，不是观众；允许借力，但每次借力他本人必须亲手付判断、动作或风险。
@@ -690,7 +697,9 @@ export async function generateWildSparks(
         firstAction: sp.firstAction.trim(),
       };
       collected.push(item);
-      avoidAngles.push(`${item.hookLabel}（${item.worldOrder.slice(0, 26)}）：${item.engine.slice(0, 28)}`);
+      avoidAngles.push(
+        `${item.hookLabel}（世界：${item.worldOrder.slice(0, 22)}｜见证者：${item.witness.slice(0, 18)}｜资产：${item.assetLedger.slice(0, 18)}）：${item.engine.slice(0, 24)}`,
+      );
     }
   }
 
@@ -735,31 +744,44 @@ export async function generateWildSparks(
     }
   }
 
-  const criticPrompt = [
-    `以下是刚生成的 ${deduped.length} 条火种（每条附其冻结账本）。请先审账本自洽，再做 100 章四问，最后按维度打分；没有配额：`,
-    deduped
-      .map(
-        (a, i) =>
-          `[${i}]（${a.genre} · ${a.flavor}）${a.hookLabel}：${a.spark} ｜ 世界：${a.worldOrder} ｜ 双面：${a.boon}／${a.bane} ｜ 见证者：${a.witness} ｜ 资产：${a.assetLedger} ｜ 对手：${a.opponentInterest} ｜ 席位：${a.seat} ｜ 引擎：${a.engine} ｜ 代价：${a.cost} ｜ 升级轴：${a.escalationAxis} ｜ 第1章：${a.firstAction}`,
-      )
-      .join("\n"),
-    `\n请按 index 逐条返回严格 JSON：{"reviews":[...]}。`,
-  ].join("\n");
+  // Critic in chunks of 5 with global indices: one giant review call gets
+  // truncated by the model and silently drops tail reviews. A missing review
+  // must kill, never default-pass.
+  const reviewByIdx = new Map<number, CriticReview>();
+  const criticChunkSize = 5;
+  const criticChunks: FreeSpark[][] = [];
+  for (let c = 0; c < deduped.length; c += criticChunkSize) {
+    criticChunks.push(deduped.slice(c, c + criticChunkSize));
+  }
+  for (let ci = 0; ci < criticChunks.length; ci++) {
+    const chunk = criticChunks[ci]!;
+    const offset = ci * criticChunkSize;
+    const criticPrompt = [
+      `以下是刚生成的 ${chunk.length} 条火种（每条附其冻结账本，方括号内是全局编号，返回时沿用同一编号）。请先审账本自洽，再做 100 章四问，最后按维度打分；没有配额：`,
+      chunk
+        .map(
+          (a, i) =>
+            `[${offset + i}]（${a.genre} · ${a.flavor}）${a.hookLabel}：${a.spark} ｜ 世界：${a.worldOrder} ｜ 双面：${a.boon}／${a.bane} ｜ 见证者：${a.witness} ｜ 资产：${a.assetLedger} ｜ 对手：${a.opponentInterest} ｜ 席位：${a.seat} ｜ 引擎：${a.engine} ｜ 代价：${a.cost} ｜ 升级轴：${a.escalationAxis} ｜ 第1章：${a.firstAction}`,
+        )
+        .join("\n"),
+      `\n请按方括号内的全局编号逐条返回严格 JSON：{"reviews":[...]}，每条都必须给出，漏一条即视为漏审。`,
+    ].join("\n");
 
-  const criticRes = await callStructured(
-    criticProvider,
-    CRITIC_SYSTEM_V9,
-    criticPrompt,
-    CriticBatchSchema,
-    {
-      temperature: 0.15,
-      maxTokens: 8192,
-      timeoutMs: 120_000,
-      label: `野火种盲盒v9 ③ 独立责编筛稿（先审账本 · ${deduped.length}条 · 无配额）`,
-    },
-  );
+    const criticRes = await callStructured(
+      criticProvider,
+      CRITIC_SYSTEM_V9,
+      criticPrompt,
+      CriticBatchSchema,
+      {
+        temperature: 0.15,
+        maxTokens: 8192,
+        timeoutMs: 120_000,
+        label: `野火种盲盒v9 ③ 独立责编筛稿（先审账本 · 第 ${ci + 1}/${criticChunks.length} 组 · ${chunk.length}条 · 无配额）`,
+      },
+    );
+    for (const r of criticRes.data.reviews) reviewByIdx.set(r.index, r);
+  }
 
-  const reviewByIdx = new Map(criticRes.data.reviews.map((r) => [r.index, r]));
   const evaluated: WildSpark[] = deduped.map((a, i) => {
     const rev = reviewByIdx.get(i);
     // Mechanical 100-chapter gate: any failed question kills (score capped 5).
@@ -771,9 +793,10 @@ export async function generateWildSparks(
       if (!rev.qScale) failedQs.push("Q4无升级地图");
     }
     const gateFailed = failedQs.length > 0;
-    const score = rev ? (gateFailed ? Math.min(rev.freshnessScore, 5) : rev.freshnessScore) : 6;
-    const killed = rev ? rev.killed || rev.freshnessScore <= 5 || gateFailed : false;
-    let verdict = rev?.verdict ?? "通过初筛";
+    // Missing review (model dropped it) = killed. Never rubber-stamp at 6.
+    const score = rev ? (gateFailed ? Math.min(rev.freshnessScore, 5) : rev.freshnessScore) : 4;
+    const killed = rev ? rev.killed || rev.freshnessScore <= 5 || gateFailed : true;
+    let verdict = rev?.verdict ?? "责编漏审（默认毙）";
     if (gateFailed) verdict = `${verdict}（100章拷问未过：${failedQs.join("、")}）`;
     if (rev?.evidence) verdict = `${verdict}｜据：「${rev.evidence.slice(0, 24)}」`;
     return {

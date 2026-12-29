@@ -885,7 +885,7 @@ describe("@novelos/core multi-model config & spark seeds", () => {
     let callCount = 0;
     let ledgerCalls = 0;
     let deriveCalls = 0;
-    // v9: 8 cards = 2 batches x (1 ledger call + 1 derive call) + 1 critic = 5 calls.
+    // v9: 8 cards = 2 batches x (1 ledger call + 1 derive call) + critic chunks of 5 = 6 calls.
     const v9Engines = [
       "每次接新委托都亲手判定情报真伪再决定接单",
       "每次遇袭都亲手判定对方招式破绽并记入档案",
@@ -956,8 +956,12 @@ describe("@novelos/core multi-model config & spark seeds", () => {
           }),
         });
       } else {
+        // v9 critic is chunked (5/call) with GLOBAL indices in the prompt:
+        // echo one review per bracketed global index found in this chunk.
+        const globals = [...bodyText.matchAll(/\[(\d+)\]（/g)].map((m) => Number(m[1]));
+        const idxs = globals.length > 0 ? [...new Set(globals)] : [0, 1, 2, 3, 4, 5, 6, 7];
         content = JSON.stringify({
-          reviews: Array.from({ length: 8 }, (_, idx) => ({
+          reviews: idxs.map((idx) => ({
             index: idx,
             // idx0: classic cliché kill. idx1: high headline score but Q1 fails
             // (passive spectator) — the mechanical gate must still kill it.
@@ -1015,8 +1019,8 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(gated?.verdict).toContain("Q1主角不主动");
       expect(gated?.engine).toContain("判定");
       expect(res.fresh[0]?.escalationAxis).toContain("行会收编"); // mock escalation carried through
-      // v9: 2 ledger + 2 derive + 1 critic = 5 calls; ledger fields ride on every kept card
-      expect(callCount).toBe(5);
+      // v9: 2 ledger + 2 derive + 2 critic chunks (8 cards / 5) = 6 calls; ledger fields ride on every kept card
+      expect(callCount).toBe(6);
       expect(res.fresh.every((f) => f.boon.length > 0 && f.witness.length > 0 && f.assetLedger.length > 0)).toBe(true);
       expect(res.fresh.every((f) => f.assetLedger.length <= 150 && f.seat.length <= 150)).toBe(true);
       expect(res.fresh.every((f) => typeof f.noveltyScore === "number" && typeof f.longevityScore === "number")).toBe(true);
