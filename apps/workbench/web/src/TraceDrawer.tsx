@@ -197,6 +197,7 @@ export function TraceDrawer({
                       <strong style={{ fontSize: 13.5 }}>{entry.label}</strong>
                       <span className={`badge ${badgeClass}`}>{statusLabel}</span>
                       {entry.jsonMode && <span className="badge">JSON</span>}
+                      {entry.thinkingSuppressed && <span className="badge amber">思考关</span>}
                     </div>
                     <span style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>
                       {new Date(entry.startedAt).toLocaleTimeString()}
