@@ -15,6 +15,19 @@ import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "./schema.js";
 
+/**
+ * Raised when a write is rejected because the current state forbids it
+ * (stale optimistic-lock revision, or re-resolving an already-decided
+ * candidate). The HTTP layer maps this to 409 Conflict, not 500.
+ */
+export class StateConflictError extends Error {
+  readonly code = "STATE_CONFLICT";
+  constructor(message: string) {
+    super(message);
+    this.name = "StateConflictError";
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Atomic filesystem helpers (author-owned Markdown is always safe on disk)
 // ---------------------------------------------------------------------------
@@ -501,7 +514,7 @@ export class LibraryStore {
       input.expectedRev !== undefined &&
       input.expectedRev !== existing.rev
     ) {
-      throw new Error(
+      throw new StateConflictError(
         `版本冲突：当前章节已更新为 v${existing.rev}，请先刷新再保存（避免旧版本覆盖新稿）。`,
       );
     }
@@ -1013,9 +1026,20 @@ export class LibraryStore {
       .get(candidateId) as unknown as CandidateRow | undefined;
     if (!row) throw new Error(`Candidate not found: ${candidateId}`);
     const now = new Date().toISOString();
-    db.prepare(
-      `UPDATE candidates SET status = ?, reject_reason = ?, resolved_at = ? WHERE id = ?`,
-    ).run(decision, decision === "rejected" ? rejectReason : "", now, candidateId);
+    // Only a pending candidate may be decided. The status guard lives in the
+    // UPDATE itself so a repeat call (or a race) cannot append a second fact
+    // to the immutable ledger or flip an accepted candidate back to rejected.
+    const res = db
+      .prepare(
+        `UPDATE candidates SET status = ?, reject_reason = ?, resolved_at = ?
+           WHERE id = ? AND status = 'pending'`,
+      )
+      .run(decision, decision === "rejected" ? rejectReason : "", now, candidateId);
+    if (Number(res.changes) === 0) {
+      throw new StateConflictError(
+        `候选已处理为「${row.status}」，不能再次${decision === "accepted" ? "接受" : "拒绝"}（事实账本只追加一次）。`,
+      );
+    }
 
     const updated = db
       .prepare("SELECT * FROM candidates WHERE id = ?")

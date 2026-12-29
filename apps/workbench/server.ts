@@ -43,6 +43,7 @@ import {
   type SeedTriple,
   type SparkAudit,
   type SparkCard,
+  StateConflictError,
 } from "@novelos/core";
 
 const cfg = readRuntimeConfig();
@@ -987,6 +988,13 @@ const server = createServer(async (req, res) => {
       serveStatic(url.pathname, res);
     }
   } catch (err) {
+    // Business-state conflicts (stale revision, already-decided candidate) are
+    // client errors the author can act on, not server faults: report 409 and
+    // keep the stack out of the server log.
+    if (err instanceof StateConflictError) {
+      sendJson(res, 409, { error: err.message, code: err.code });
+      return;
+    }
     console.error(`[${method} ${url.pathname}]`, err);
     sendJson(res, 500, {
       error: (err as Error)?.message || "服务器内部错误",

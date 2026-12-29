@@ -38,6 +38,7 @@ export type { TableName } from "./schema.js";
 export {
   DEFAULT_TASTE_MD,
   LibraryStore,
+  StateConflictError,
   atomicWriteFile,
   countChars,
   sanitizeSegment,
