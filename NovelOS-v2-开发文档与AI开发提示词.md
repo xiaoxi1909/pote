@@ -11,7 +11,7 @@
 1. [核心决策：DSH 插件 vs 独立程序（深度论证）](#1-核心决策dsh-插件-vs-独立程序深度论证)
 2. [产品本质：AI 长篇网文连载工作台是什么、不是什么](#2-产品本质ai-长篇网文连载工作台是什么不是什么)
 3. [V1 架构与核心模块规范](#3-v1-架构与核心模块规范)
-4. [数据层设计（单一 Schema，严格 ≤ 9 张表）](#4-数据层设计单一-schema严格--9-张表)
+4. [数据层设计（单一 Schema，严格 ≤ 10 张表）](#4-数据层设计单一-schema严格--10-张表)
 5. [核心引擎与 AI 协作闭环设计](#5-核心引擎与-ai-协作闭环设计)
 6. [开发路线图与硬性验收门禁（M0–M4）](#6-开发路线图与硬性验收门禁m0m4)
 7. [反漂移治理制度与完成度分级](#7-反漂移治理制度与完成度分级)
@@ -110,7 +110,7 @@ novelos/
 ├── packages/
 │   └── core/                     # 纯 TypeScript，零 UI、零 DSH 依赖
 │       ├── src/
-│       │   ├── schema.ts         # 【唯一】SQLite 建表、迁移与版本检查（≤ 9 张表）
+│       │   ├── schema.ts         # 【唯一】SQLite 建表、迁移与版本检查（≤ 10 张表）
 │       │   ├── storage.ts        # 书库管理 + Markdown 原子镜像（tmp + rename）+ 快照恢复
 │       │   ├── engine.ts         # 故事合同 + 事件账本 + 状态折叠 + 5条确定性规则 + 期待债务
 │       │   ├── context.ts        # 滚动摘要 + POV 认知过滤 + Token 预算 + 章节任务包 brief()
@@ -162,7 +162,7 @@ novelos/
 
 ---
 
-## 4. 数据层设计（单一 Schema，严格 ≤ 9 张表）
+## 4. 数据层设计（单一 Schema，严格 ≤ 10 张表）
 
 **硬规定**：所有建表语句必须只存在于 `packages/core/src/schema.ts`，严禁任何模块私自 `CREATE TABLE`。
 
@@ -172,13 +172,14 @@ novelos/
 | 2 | `chapters` | 卷与章节目录及当前正文 | `id, book_id, volume_no, volume_title, chapter_no, title, content, word_count, status(draft/final), md_path, md_hash, rev, updated_at` |
 | 3 | `chapter_revisions` | 正文历史快照与自动恢复副本 | `id, chapter_id, rev, source(manual/autosave/ai_apply), content, summary_diff, created_at` |
 | 4 | `story_contracts` | 最小故事合同（渐进可空） | `book_id, hook(卖点), reader_promise(承诺), immediate_payoff(前三章即时回报), protagonist_desire, protagonist_flaw, antagonist, core_rules_json, arc_change, taboos_json, rev, updated_at` |
-| 5 | `story_events` | **不可变事件账本（Event Sourcing）** | `id, book_id, seq, chapter_id, chapter_rev, kind(gain/cost/learn/relation/rule_new/rule_break/rule_expire/state_change/other), actors_json, premise, action, outcome, delta_json, witnesses_json(知情者), secret_hint(仅表演提示), irreversible, quote_anchor, quote_status(ok/needs_review), confirmed_at` |
-| 6 | `promises` | 期待债务（伏笔/悬念/承诺/仇怨） | `id, book_id, title, detail, heat(1-5，作者手填), state(seeded/escalated/blocked/partial/paid/dropped), origin_chapter_no, last_chapter_no, target_hint, rev, updated_at` |
-| 7 | `memory_summaries` | 分层滚动摘要（解决 30 章失忆） | `id, book_id, scope(chapter/arc/volume), ref_id, chapter_from, chapter_to, summary_3lines, key_entities_json, updated_at` |
-| 8 | `candidates` | **统一候选收件箱（严守“候选≠事实”）** | `id, book_id, chapter_id, chapter_rev, type(event/rule/character/promise/summary/draft_option), payload_json, quote_anchor, status(pending/accepted/edited_accepted/rejected), reject_reason, source(ai_extract/ai_trial/dsh_tool/manual), created_at, resolved_at` |
-| 9 | `entity_cards` | 轻量人物/地点/物品/规则索引卡 | `id, book_id, kind(character/location/item/rule/faction), name, aliases_json, public_brief, secret_note(不进低权限POV), acting_hint(只给表演提示不漏秘密), status(active/dead/disabled/temp), first_chapter_no, last_chapter_no, rev` |
+| 5 | `story_plans` | 卷纲/弧纲/章纲（**规划层，与正文、事实物理隔离**） | `id, book_id, scope(volume/arc/chapter), ref_key, volume_no, chapter_no, title, goal, conflict, turn, hook, beats_json, status(idea/active/diverged/done/dropped), rev, updated_at` |
+| 6 | `story_events` | **不可变事件账本（Event Sourcing）** | `id, book_id, seq, chapter_id, chapter_rev, kind(gain/cost/learn/relation/rule_new/rule_break/rule_expire/state_change/other), actors_json, premise, action, outcome, delta_json, witnesses_json(知情者), secret_hint(仅表演提示), irreversible, quote_anchor, quote_status(ok/needs_review), confirmed_at` |
+| 7 | `promises` | 期待债务（伏笔/悬念/承诺/仇怨） | `id, book_id, title, detail, heat(1-5，作者手填), state(seeded/escalated/blocked/partial/paid/dropped), origin_chapter_no, last_chapter_no, target_hint, rev, updated_at` |
+| 8 | `memory_summaries` | 分层滚动摘要（解决 30 章失忆） | `id, book_id, scope(chapter/arc/volume), ref_id, chapter_from, chapter_to, summary_3lines, key_entities_json, updated_at` |
+| 9 | `candidates` | **统一候选收件箱（严守“候选≠事实”）** | `id, book_id, chapter_id, chapter_rev, type(event/rule/character/promise/summary/draft_option), payload_json, quote_anchor, status(pending/accepted/edited_accepted/rejected), reject_reason, source(ai_extract/ai_trial/dsh_tool/manual), created_at, resolved_at` |
+| 10 | `entity_cards` | 轻量人物/地点/物品/规则索引卡 | `id, book_id, kind(character/location/item/rule/faction), name, aliases_json, public_brief, secret_note(不进低权限POV), acting_hint(只给表演提示不漏秘密), status(active/dead/disabled/temp), first_chapter_no, last_chapter_no, rev` |
 
-> **说明**：为什么只有 9 张表就够？因为所有“状态”都由 `story_events` 按 `seq` 折叠计算（缓存可在内存中按 `max(seq)` 懒计算），不存竞争性的“可改当前状态表”；所有未决创意、试写回传、规则生长提议统一走 `candidates` 状态机，拒绝留痕、一处审清。
+> **说明**：为什么只有 10 张表就够？因为所有“状态”都由 `story_events` 按 `seq` 折叠计算（缓存可在内存中按 `max(seq)` 懒计算），不存竞争性的“可改当前状态表”；所有未决创意、试写回传、规则生长提议统一走 `candidates` 状态机，拒绝留痕、一处审清。V2 在 V1 的 9 张表上新增 `story_plans`（卷纲/弧纲/章纲），把「规划」与「已发生的正文」「不可变事实」再做一次物理隔离，避免未来大纲反向污染正文与事件账本。
 
 ---
 
@@ -279,7 +280,7 @@ DSH 自定义模式仅建 2 个：
 
 | 里程碑 | 核心交付 | 必须亲自跑通的端到端验收场景（Gate） |
 | --- | --- | --- |
-| **M0 地基与预算守卫** | Git 初始化、Monorepo 骨架、`schema.ts`（9表）、`check-budget.ts` 自动门禁、README 启动说明 | 1. `pnpm install && pnpm test && pnpm check-budget` 全绿<br>2. 表数 ≤ 9、环境变量 ≤ 3、无 DSH 依赖泄漏进 `core` |
+| **M0 地基与预算守卫** | Git 初始化、Monorepo 骨架、`schema.ts`（10表）、`check-budget.ts` 自动门禁、README 启动说明 | 1. `npm ci && npm test && npm run check-budget` 全绿<br>2. 表数 ≤ 10、环境变量 ≤ 3、无 DSH 依赖泄漏进 `core` |
 | **M1 独立可写可存（零 AI）** | `storage.ts` + 最小三栏工作台：建书、分卷、建章/改名、中文输入顺畅、Ctrl+S 原子落盘、历史快照与回滚、外部改 `.md` 冲突检测、整书导出 | **不设任何环境变量、不配 API Key**：双击/命令行启动 → 点“＋新建作品” → 写 2 章 → 刷新/重启进程数据全在 → 磁盘能直接用编辑器打开干净 `.md` → 删 `.md` 能从库重建 → 改 `.md` 能检测冲突 |
 | **M2 确定性故事引擎闭环** | `engine.ts` + 工作台内可见的「合同简卡」「事件账本视图」「期待债务栏」「本章三行任务包」+ 手动入账/拒绝留痕 + 引文 `rev` 失效标黄 | 在**工作台 UI 里**完成 3 章闭环演示：① 第 1 章获得一次性道具“守秘×1”并埋期待（heat=5）；② 第 2 章消耗该道具并设规则失效；③ 尝试在第 3 章再次使用被硬规则用人话拦截；④ 第 4 章顶部自动出现期待超 3 章未动提醒；⑤ 修改第 1 章引句后标为“需复核” |
 | **M3 真实 AI 闭环** | `ai.ts`（BYOK + zod）+ `extract.ts` 章末异步提取 + 「30 秒勾选确认」抽屉 + `context.ts` 分层记忆与 POV 秘密隔离（含 `acting_hint`）+ 局部选区协作 Diff 预览与撤回 | 接入真实模型（如 DeepSeek）连续写 5 章：章末自动出 3 句摘要与 3–5 条事件候选 → 拒绝 1 条（填理由留痕）、改 1 条、确认 2 条 → 检验 POV 续写时模型**不会泄露**角色不知晓的秘密 → 选区协作不破坏未选中原句 → 检验第 5 章上下文能召回第 1 章关键事实 |
@@ -300,7 +301,7 @@ DSH 自定义模式仅建 2 个：
 ### 7.1 写进脚本的硬预算（`scripts/check-budget.ts`）
 
 **吸取 `alpha.68` “三条口头冻结全部失效”的教训，以下限制必须由脚本强制校验，超标即报错退出：**
-1. `schema.ts` 之外禁止出现 `CREATE TABLE`，且总表数 `≤ 9`（除非 PR/commit 显式更新预算清单并说明理由）。
+1. `schema.ts` 之外禁止出现 `CREATE TABLE`，且总表数 `≤ 10`（除非 PR/commit 显式更新预算清单并说明理由）。
 2. 全局 `process.env.NOVELOS_*` 环境变量总数 `≤ 3`（例如 `NOVELOS_LIB_DIR`、`NOVELOS_PORT`、`NOVELOS_ALLOW_HOSTS`），且**全部有安全默认值，零变量即可启动建书**。
 3. 禁止 `packages/core` 引用 `react` / `dsh` / `cordis` 等任何 UI 或宿主包。
 4. 禁止 `adapters/dsh-plugin` 编写超过 300 行的 UI 代码（防双端 UI 分裂复发）。
@@ -345,7 +346,7 @@ DSH 自定义模式仅建 2 个：
 【二、架构与反漂移硬约束（违反即返工）】
 1. Git 强制：从第一刻起确保仓库已 git init，每个里程碑小步提交并汇报 git diff --stat。
 2. 单核零依赖：packages/core 是纯 TypeScript，禁止依赖 React/DSH/Cordis。
-3. 单一 Schema：全部 SQLite 建表语句只能放在 packages/core/src/schema.ts，V1 总表数严格 ≤ 9 张（books, chapters, chapter_revisions, story_contracts, story_events, promises, memory_summaries, candidates, entity_cards）。禁止散落 CREATE TABLE。
+3. 单一 Schema：全部 SQLite 建表语句只能放在 packages/core/src/schema.ts，V1 总表数严格 ≤ 10 张（books, chapters, chapter_revisions, story_contracts, story_plans, story_events, promises, memory_summaries, candidates, entity_cards）。禁止散落 CREATE TABLE。
 4. 零环境变量启动：全局 NOVELOS_* 环境变量 ≤ 3 个（如 LIB_DIR / PORT / ALLOW_HOSTS），全部有安全默认值；严禁制造默认关闭的 403 功能闸门开关！启动后必须能直接点击「＋ 新建作品」在 10 秒内开始写第一章。
 5. 唯一 UI 铁律：apps/workbench 是唯一完整 UI。adapters/dsh-plugin 只是超薄胶水（6 个工具 + 2 个 Preset/Skill + 状态卡与打开工作台的深链），严禁在 DSH 插件内重画第二套 CRUD 面板或重复业务逻辑。
 6. 禁止微模块膨胀：按领域高内聚组织文件，禁止切出几十个 25 行空壳面板。
@@ -413,7 +414,7 @@ DSH 自定义模式仅建 2 个：
 | 无 Git，全靠 93 份自述文档记历史 | 第 4.9.2–4.9.3 节 | M0 强制 `git init`，每次里程碑汇报 `git diff --stat` |
 | 65/102 轮（63.7%）是纯“继续”，出现 4 次 9–12 轮失控自动驾驶 | 附录 A 统计分析 | 提示词强制“每里程碑停机 + 真人验收步骤”，禁止连续盲推 |
 | 43 服务端模块平均 41 行、49 客户端组件平均 29 行，文档是界面代码的 2 倍 | 表 7、表 8 | 按领域收敛为 7 个核心文件 + ~15 个 UI 核心文件，禁止碎片化微文件 |
-| 21 张表散落在各模块（复检初稿误写 10 张） | 表 10 #6、表 7 | 强制单一 `schema.ts`，CI 脚本锁死 V1 `≤ 9` 张表 |
+| 21 张表散落在各模块（复检初稿误写 10 张） | 表 10 #6、表 7 | 强制单一 `schema.ts`，CI 脚本锁死 V1 `≤ 10` 张表 |
 | 17 个环境变量（11 个默认 403 闸门），DSH 面板无“新建作品”按钮 | 表 7、表 9、消息 205 | 环境变量 `≤ 3` 且全有安全默认值；零配置 10 秒建书为 M1 死线 |
 | `desk.html` 与 DSH 插件面板两套 UI 能力漂移 | 消息 205 | 确立“唯一完整 UI + 超薄 DSH 插件深链”，脚本限制插件 UI 体积 |
 | 3 条口头冻结规则全部失效，15 个下线候选一个未删 | 表 8、4.9.7 | 用 `scripts/check-budget.ts` 自动化强制拦截，替代 Markdown 口头承诺 |
