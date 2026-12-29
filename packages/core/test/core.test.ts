@@ -32,6 +32,7 @@ import {
   formatNovelParagraphs,
   generateSparks,
   generateWildSparks,
+  wildSparkSimilarity,
   getChatEndpoint,
   getSchemaVersion,
   growSparkSeed,
@@ -860,40 +861,76 @@ describe("@novelos/core multi-model config & spark seeds", () => {
     expect(overlap.length).toBe(0);
 
     let callCount = 0;
+    let divergeCalls = 0;
+    // v8: 8 cards = 2 free batches of 4, then 1 independent critic call.
+    const v8Engines = [
+      "每次被围殴就亲手撕下对方一招贴在身上",
+      "每救一人就亲手把其绝活缝进自己右臂",
+      "每次挨打就当场把伤口炼成护体甲纹",
+      "每夜亲手潜入梦境偷走守梦人一门绝艺",
+      "每次赶集亲手把摊主赝品炼成真品转卖",
+      "每逢雨夜就亲手接住落雷编成雷电鞭影",
+      "每次输钱就亲手把债主的运气当场转走",
+      "每修一件破器就亲手把器魂唤醒认主",
+    ];
+    const v8Costs = [
+      "发作时失去半日记忆且境界越高越频繁",
+      "右臂会裂开血口且每次缝合都加深一寸",
+      "甲纹会反噬心脉且连战必定触发加重",
+      "梦中会被守梦人追杀且越潜越深入骨",
+      "赝品会当场炸开伤手且越炼越难收场",
+      "落雷会麻痹双腿且雨季越长越难恢复",
+      "运气转走后自己会连输三日且越赢越惨",
+      "器魂醒来会索要一滴心血且越强越多",
+    ];
     const mockServer = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const ch of req) chunks.push(ch as Buffer);
       callCount += 1;
-      const content =
-        callCount === 1
-          ? JSON.stringify({
-              sparks: Array.from({ length: 8 }, (_, idx) => ({
-                index: idx,
-                hookLabel: idx === 0 ? "老梗倒计时" : `新画面${idx}`,
-                engine: `每次被围攻就亲手复刻对方一招并当场反杀`,
-                cost: `每次复刻都会失去半日记忆且随境界加重`,
-                escalationAxis: `村镇起步到王朝边军再打进禁区遗迹`,
-                spark:
-                  idx === 0
-                    ? "头顶突然飘出寿命倒计时，还欠费五十年根本活不了。"
-                    : `一段完全新鲜的第${idx}号反常画面，留白钩住想象力。`,
-                firstAction: `第${idx}天主角当场试探出第一笔好处。`,
-              })),
-            })
-          : JSON.stringify({
-              reviews: Array.from({ length: 8 }, (_, idx) => ({
-                index: idx,
-                // idx0: classic cliché kill. idx1: high headline score but Q1 fails
-                // (passive spectator) — the v7 mechanical gate must still kill it.
-                freshnessScore: idx === 0 ? 3 : idx === 1 ? 9 : 8,
-                killed: idx === 0,
-                qActive: idx !== 1,
-                qRegen: idx !== 0,
-                qCost: true,
-                qScale: true,
-                verdict: idx === 0 ? "陈年倒计时老梗，毙掉" : idx === 1 ? "画面很炸" : "四问全过，留着",
-              })),
-            });
+      const bodyText = Buffer.concat(chunks).toString("utf-8");
+      const isCritic = bodyText.includes("独立筛稿责编");
+      let content: string;
+      if (!isCritic) {
+        const batchNo = divergeCalls;
+        divergeCalls += 1;
+        content = JSON.stringify({
+          sparks: Array.from({ length: 4 }, (_, localIdx) => {
+            const g = batchNo * 4 + localIdx;
+            return {
+              index: localIdx,
+              hookLabel: g === 0 ? "老梗倒计时" : `新画面${g}`,
+              genre: "玄幻脑洞",
+              flavor: g % 2 === 0 ? "爽点直给" : "悬疑探秘",
+              engine: v8Engines[g]!,
+              cost: v8Costs[g]!,
+              escalationAxis: `第${g}号从寨子打进王朝边军再下禁区遗迹闯关`,
+              spark:
+                g === 0
+                  ? "头顶突然飘出寿命倒计时，还欠费五十年根本活不了。"
+                  : `一段完全新鲜的第${g}号反常画面，留白钩住想象力。`,
+              firstAction: `第${g}天主角当场亲手试探出第一笔好处。`,
+            };
+          }),
+        });
+      } else {
+        content = JSON.stringify({
+          reviews: Array.from({ length: 8 }, (_, idx) => ({
+            index: idx,
+            // idx0: classic cliché kill. idx1: high headline score but Q1 fails
+            // (passive spectator) — the mechanical gate must still kill it.
+            freshnessScore: idx === 0 ? 3 : idx === 1 ? 9 : 8,
+            noveltyScore: idx === 0 ? 2 : 8,
+            longevityScore: idx === 0 ? 2 : idx === 1 ? 3 : 9,
+            killed: idx === 0,
+            qActive: idx !== 1,
+            qRegen: idx !== 0,
+            qCost: true,
+            qScale: true,
+            evidence: v8Engines[idx]!.slice(0, 10),
+            verdict: idx === 0 ? "陈年倒计时老梗，毙掉" : idx === 1 ? "画面很炸" : "四问全过，留着",
+          })),
+        });
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -917,6 +954,15 @@ describe("@novelos/core multi-model config & spark seeds", () => {
         },
         { genres: ["都市脑洞", "玄幻脑洞"], count: 8 },
       );
+      // fingerprint sanity (pure, zero AI)
+      expect(wildSparkSimilarity(
+        { hookLabel: "甲", engine: "每次被打就复刻对方一招并反杀" },
+        { hookLabel: "甲", engine: "每次被打就复刻对方一招并反杀" },
+      )).toBeGreaterThan(0.9);
+      expect(wildSparkSimilarity(
+        { hookLabel: "缝臂", engine: "每救一人就亲手把绝活缝进右臂" },
+        { hookLabel: "潜梦", engine: "每夜潜入梦境偷走守梦人绝艺" },
+      )).toBeLessThan(0.35);
       expect(res.fresh.length).toBe(6);
       expect(res.killed.length).toBe(2);
       expect(res.killed.map((k) => k.hookLabel)).toContain("老梗倒计时");
@@ -924,9 +970,10 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       const gated = res.killed.find((k) => k.hookLabel === "新画面1");
       expect(gated?.freshnessScore).toBeLessThanOrEqual(5);
       expect(gated?.verdict).toContain("Q1主角不主动");
-      expect(gated?.engine).toContain("复刻");
+      expect(gated?.engine).toContain("缝进");
       expect(res.fresh[0]?.escalationAxis).toContain("禁区");
-      expect(callCount).toBe(2);
+      expect(callCount).toBe(3);
+      expect(res.fresh.every((f) => typeof f.noveltyScore === "number" && typeof f.longevityScore === "number")).toBe(true);
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }

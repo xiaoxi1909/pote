@@ -181,6 +181,8 @@ export function App() {
       anchor: string;
       twist: string;
       freshnessScore: number;
+      noveltyScore?: number;
+      longevityScore?: number;
       engine?: string;
       cost?: string;
       escalationAxis?: string;
@@ -198,6 +200,8 @@ export function App() {
       anchor: string;
       twist: string;
       freshnessScore: number;
+      noveltyScore?: number;
+      longevityScore?: number;
       engine?: string;
       cost?: string;
       escalationAxis?: string;
@@ -206,6 +210,30 @@ export function App() {
     }>;
   } | null>(null);
   const [seenWildAnchors, setSeenWildAnchors] = useState<string[]>([]);
+  // v8 历史尺子：作者亲手选中/毙掉的卡（localStorage 持久化，喂回生成端当 few-shot）
+  const [wildLiked, setWildLiked] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("novelos.wildLiked.v1") ?? "[]") as string[]; } catch { return []; }
+  });
+  const [wildDisliked, setWildDisliked] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("novelos.wildDisliked.v1") ?? "[]") as string[]; } catch { return []; }
+  });
+  const [hiddenWildIds, setHiddenWildIds] = useState<string[]>([]);
+  const rememberWildExample = (kind: "liked" | "disliked", w: { hookLabel: string; spark: string; engine?: string }) => {
+    const line = `${w.hookLabel}：${w.spark}${w.engine ? `（引擎：${w.engine.slice(0, 40)}）` : ""}`;
+    if (kind === "liked") {
+      setWildLiked((prev) => {
+        const next = [...prev.filter((x) => x !== line), line].slice(-12);
+        try { localStorage.setItem("novelos.wildLiked.v1", JSON.stringify(next)); } catch { /* ignore */ }
+        return next;
+      });
+    } else {
+      setWildDisliked((prev) => {
+        const next = [...prev.filter((x) => x !== line), line].slice(-12);
+        try { localStorage.setItem("novelos.wildDisliked.v1", JSON.stringify(next)); } catch { /* ignore */ }
+        return next;
+      });
+    }
+  };
   const [feedback, setFeedback] = useState("");
   const [sparks, setSparks] = useState<SparkCard[]>([]);
   const [auditingIds, setAuditingIds] = useState<Record<string, boolean>>({});
@@ -631,7 +659,14 @@ export function App() {
           avoidAnchors: seenWildAnchors.slice(-72),
           ...(selectedEmotions.length > 0 ? { emotionKeys: selectedEmotions } : {}),
           ...(selectedBrainholeModes.length > 0 ? { brainholeModes: selectedBrainholeModes } : {}),
-          moodHint: extraMood ?? moodHint,
+          // v8: emotion/mode chips are now soft preferences in the hint, not slot assignments
+          moodHint: [
+            extraMood ?? moodHint,
+            selectedEmotions.length > 0 ? `偏好情绪方向：${selectedEmotions.join("、")}（仅倾向，不要硬凑）` : "",
+            selectedBrainholeModes.length > 0 ? `偏好打开方式：${selectedBrainholeModes.join("、")}（仅倾向）` : "",
+          ].filter(Boolean).join("；") || undefined,
+          ...(wildLiked.length > 0 ? { likedExamples: wildLiked.slice(-3) } : {}),
+          ...(wildDisliked.length > 0 ? { dislikedExamples: wildDisliked.slice(-3) } : {}),
         }),
       });
       setWildResult(res);
@@ -641,7 +676,7 @@ export function App() {
         ...res.killed.map((x) => x.anchor),
       ]);
       showToast(
-        `撞出 ${res.fresh.length + res.killed.length} 条火种 → 100 章拷问已毙掉 ${res.killed.length} 条没引擎的废卡，留下 ${res.fresh.length} 条能扩成书的！`,
+        `自由生成 ${res.fresh.length + res.killed.length} 条火种 → 独立责编已毙掉 ${res.killed.length} 条，留下 ${res.fresh.length} 条${wildLiked.length || wildDisliked.length ? "（已结合你的历史品味）" : ""}！`,
         "ok",
       );
     } catch (err) {
@@ -655,7 +690,7 @@ export function App() {
     const tempSeed: LivingSeed = {
       id: w.id,
       entryMode: "concept",
-      sourceNote: `野火种（${w.anchor} × ${w.twist}）`,
+      sourceNote: `野火种v8（${w.genre} · ${w.tone ?? "自由"}）`,
       title: w.hookLabel,
       oneLiner: w.spark,
       aliveFactor: w.verdict,
@@ -671,6 +706,7 @@ export function App() {
       modelName: "",
       createdAt: new Date().toISOString(),
     };
+    rememberWildExample("liked", w);
     await handleGrowSeed(tempSeed);
   };
 
@@ -1525,7 +1561,7 @@ export function App() {
                       gap: 10,
                     }}
                   >
-                    {wildResult.fresh.map((w) => (
+                    {wildResult.fresh.filter((w) => !hiddenWildIds.includes(w.id)).map((w) => (
                       <div
                         key={w.id}
                         style={{
@@ -1580,7 +1616,10 @@ export function App() {
                           </div>
                         )}
                         <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>
-                          母题：{w.anchor} ｜ 切口：{w.twist}
+                          气质：{w.tone || "—"}
+                          {typeof w.noveltyScore === "number" ? ` · 新鲜 ${w.noveltyScore}` : ""}
+                          {typeof w.longevityScore === "number" ? ` · 长线 ${w.longevityScore}` : ""}
+                          {wildLiked.length + wildDisliked.length > 0 ? ` · 历史尺子：在学（选中 ${wildLiked.length} / 毙掉 ${wildDisliked.length}）` : ""}
                         </div>
                         <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>
                           责编短评：{w.verdict}
@@ -1599,6 +1638,17 @@ export function App() {
                             onClick={() => void handleWildSparks(`参考这种感觉继续炸全新的：${w.spark}`)}
                           >
                             同款味再来一盒
+                          </button>
+                          <button
+                            className="btn btn-sm btn-ghost"
+                            title="记为反例：下批生成会避开这张的毛病，并把你的口味喂回去"
+                            onClick={() => {
+                              rememberWildExample("disliked", w);
+                              setHiddenWildIds((prev) => [...prev, w.id]);
+                              showToast(`已记为反例「${w.hookLabel}」——下批会避开它的毛病；上方计数会显示尺子进度`, "ok");
+                            }}
+                          >
+                            ✕ 这张不行（记反例）
                           </button>
                         </div>
                       </div>

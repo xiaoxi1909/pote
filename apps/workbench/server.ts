@@ -299,6 +299,8 @@ async function handleApi(
       emotionKeys?: string[];
       brainholeModes?: string[];
       moodHint?: string;
+      likedExamples?: string[];
+      dislikedExamples?: string[];
     }>(req);
     const models = loadModelsConfig(store);
     const provider = getProviderForRole(models, "spark");
@@ -306,6 +308,11 @@ async function handleApi(
       sendJson(res, 400, { error: "请先配置并启用「构思火花」模型 API Key" });
       return true;
     }
+    // v8: independent critic — prefer the dedicated critic role, fall back to spark/draft.
+    const criticProvider =
+      getProviderForRole(models, "critic") ??
+      getProviderForRole(models, "draft") ??
+      provider;
     const result = await generateWildSparks(provider, {
       genres: body.genres ?? ["都市脑洞", "玄幻脑洞"],
       ...(body.count ? { count: body.count } : {}),
@@ -313,6 +320,9 @@ async function handleApi(
       ...(body.emotionKeys ? { emotionKeys: body.emotionKeys } : {}),
       ...(body.brainholeModes ? { brainholeModes: body.brainholeModes } : {}),
       ...(body.moodHint ? { moodHint: body.moodHint } : {}),
+      ...(body.likedExamples?.length ? { likedExamples: body.likedExamples.slice(-3) } : {}),
+      ...(body.dislikedExamples?.length ? { dislikedExamples: body.dislikedExamples.slice(-3) } : {}),
+      ...(criticProvider !== provider ? { criticProvider } : {}),
     });
     sendJson(res, 200, result);
     return true;

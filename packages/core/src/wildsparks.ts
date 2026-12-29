@@ -3,12 +3,15 @@ import { z } from "zod";
 import { callStructured, isProviderConfigured, type ModelProvider } from "./ai.js";
 
 // ---------------------------------------------------------------------------
-// Wild Spark Blind-Box v7 ("野火种盲盒 · 引擎优先 × 100章拷问") — v3 taxonomy kept,
-// but generation order reversed: long-run ENGINE (active loop + biting cost +
-// escalation axis) is authored FIRST, spectacle/hook second; the critic must
-// pass a mechanical 100-chapter interrogation (Q1 active / Q2 regenerating /
-// Q3 biting cost / Q4 escalating map) or the spark is killed regardless of
-// how fresh chapter 1 looks.
+// Wild Spark Blind-Box v8 ("野火种盲盒 · 自由生成 × 历史当尺子 × 独立判卷").
+// v7 put an engine-first gate on top of the old slot-machine; v8 removes the
+// slot machine itself (pre-assigned emotion×mode×motif triples forced
+// glue-word mashups) in favor of: small free-form batches -> fingerprint
+// dedupe -> independent critic (no kill quota) with the 100-chapter Q1-Q4
+// mechanical gate retained. Author liked/disliked history is fed back as
+// few-shot examples so taste is learned, not hard-coded. Taxonomy constants
+// above stay exported for UI chips/genre guides only; rollWildCollisions is
+// deprecated (kept for compatibility/tests, generation no longer calls it).
 //
 // Synthesized from real serialized benchmark novels:
 //   - 《大荒修仙，一天获得一年修为》 (直给爽感 · 6万在读)
@@ -17,7 +20,7 @@ import { callStructured, isProviderConfigured, type ModelProvider } from "./ai.j
 //
 // Key design:
 // 0. v7 引擎优先: 每条火种必须先给出 engine/cost/escalationAxis 三件套，
-//    责编四问任一不过即毙（见 CLICHE_CRITIC_SYSTEM），杜绝"画面炸但主角是观众"的废卡。
+//    责编四问任一不过即毙（见 CRITIC_SYSTEM_V8），杜绝"画面炸但主角是观众"的废卡。
 // 1. 11 distinct Emotion Engines (incl. 恩断义绝/后悔打脸 from Book #10!).
 // 2. 3 co-equal Brainhole Modes (繁殖型外挂 / 直给爽感派 / 奇观公理反转) so
 //    the critic stops killing high-demand mass-appeal爽文 hooks as "too simple".
@@ -276,6 +279,10 @@ export interface WildSpark {
   cost: string;
   /** v7 升级轴：至少两级的新地图/新层级 */
   escalationAxis: string;
+  /** v8 独立维度分：新鲜度（画面新意） */
+  noveltyScore: number;
+  /** v8 独立维度分：长线耐写（机制滚雪球能力） */
+  longevityScore: number;
   verdict: string;
   killed: boolean;
 }
@@ -311,6 +318,8 @@ function resolveEngine(genre: string): GenreSparkEngine {
 }
 
 /**
+ * @deprecated v8: slot pre-assignment removed from generation (kept for
+ * compatibility with existing imports/tests). See generateWildSparks.
  * Pure deterministic slot planner:
  * - Strictly honors genre taxonomy (玄幻脑洞 ⊃ 仙侠修真).
  * - Rotates across all selected Emotion Engines (10 total) & all 3 Brainhole Modes.
@@ -384,10 +393,12 @@ const RawSparkBatchSchema = z.object({
       z.object({
         index: z.number().int().min(0),
         hookLabel: z.string().min(1).max(20),
-        engine: z.string().min(8).max(48),
-        cost: z.string().min(8).max(48),
-        escalationAxis: z.string().min(8).max(48),
-        spark: z.string().min(20).max(120),
+        genre: z.string().min(1).max(20),
+        flavor: z.string().min(1).max(14),
+        engine: z.string().min(8).max(64),
+        cost: z.string().min(8).max(64),
+        escalationAxis: z.string().min(8).max(64),
+        spark: z.string().min(20).max(140),
         firstAction: z.string().min(1).max(60),
       }),
     )
@@ -400,69 +411,85 @@ const CriticBatchSchema = z.object({
       z.object({
         index: z.number().int().min(0),
         freshnessScore: z.number().int().min(1).max(10),
+        noveltyScore: z.number().int().min(1).max(10).default(6),
+        longevityScore: z.number().int().min(1).max(10).default(6),
         killed: z.boolean(),
         qActive: z.boolean().default(false),
         qRegen: z.boolean().default(false),
         qCost: z.boolean().default(false),
         qScale: z.boolean().default(false),
+        evidence: z.string().default(""),
         verdict: z.string().min(1).max(80),
       }),
     )
     .min(1),
 });
 
-const DIVERGE_SYSTEM = `你是拆透了 12 本 5.7 万～105 万在读（5.4 分～9.1 分全光谱正反教材）头部爆款新书的金牌网文脑洞主笔。
-【v7 铁序：先写引擎三件套，再写画面 — 顺序不可颠倒！】
-每条火种按此顺序思考并分别落字（这是能不能扩成 100 万字的生死线，比第一章多炸更重要）：
-1. \`engine\`（16–40 字）：**主角每章亲手反复执行的主动动作循环**，动词开头（如「每次被打就复刻对方一招」「每救一人就把其绝活缝进自己身上」）。判废写法：主角只负责「看着/收香/数钱/旁观/暗中观察」，或活全由徒弟/手下/神明代劳（纯委派外挂）。委派型必须同时写出主角本人每章要亲手付的动作与风险，否则改写成主角正面下场。
-2. \`cost\`（16–40 字）：**代价三要素缺一不可——触发条件 + 可见损失 + 随升级变重**（如「动手沾血即失去优雅资格、会被抹去半日记忆；境界越高触发越频」）。只写「背因果债/留一道印/神债变重」这类空话代价 = 不合格，重写。
-3. \`escalationAxis\`（16–40 字）：**至少两级的升级轴**（新地图/新层级/新身份质变，如「寨子→王朝边军→禁区遗迹；身份从替死鬼→阵眼活人」）。只有「越来越强」没有去处 = 不合格。
-4. \`spark\`（24–62 字）：三件套的压缩呈现（核心规则 + 主动动作 + 长线前景 + 半句代价），让人一眼想追 100 万字；绝不与 \`engine\` 原样复读。
-5. \`firstAction\`（12–28 字）：第 1 章引爆瞬间——主角亲手做出的第一个动作，且必须有肉疼压迫（被逼/被卡/将失去什么），禁止纯「偷偷占便宜」式引爆。
+// v8 单层发散 prompt：只留引擎标准（带正反例）+ 赛道边界 + 作者历史示例。
+// 旧「五大黄金结构」与旧切口定义已整层删除——它们与引擎标准互相打架，
+// 且每批强制注入同一套模板只会批量生产同一句法指纹。
+const DIVERGE_SYSTEM_V8 = `你是资深连载网文主笔，为作者自由创作本批火种（不是填表：不要为了凑某个标签硬拼设定）。
+【每条卡必须站得住的东西】
+- \`engine\`：主角每章亲手执行、亲手冒险的动作循环（动词开头）。好例：「每次替人挡下一劫，就把劫痕亲手缝进自己左臂——劫痕越满修为越强，满臂之日会被天道整段回收」（主角亲手做、麻烦自再生、代价看得见）。坏例：「能看见神龛欠账，夜里神明替他打工还债」——主角是观众，活别人干了，这类直接换写法重写，不要交出来。
+- \`cost\`：代价必须和机制绑死：什么时候触发、失去什么看得见的东西、随升级怎么变重。好例：「缝劫痕时先失去半日记忆，境界越高被回收的整段记忆越长」。坏例：「背因果债/身上留印」——空话，不合格。
+- \`escalationAxis\`：升级必须是因果链条（能力/身份变了才进得去新地方），不是地名清单。写清"因为主角变成了X，所以能进Y、被W盯上"。
+- \`spark\`：把上面三样压缩成一句能直接当书名的卖点（必须看得出主角亲手做什么、代价是什么、往哪升级）。
+- \`firstAction\`：第 1 章引爆瞬间，主角亲手做的第一个动作，必须有肉疼压迫（被逼/被卡/将失去什么），禁止纯偷占便宜式开局。
+【硬规则】
+1. 主角是干活的人，不是观众、不是发包方、不是等别人替他打工的老板；委派型外挂必须同时写清主角本人每章亲手付的动作和风险。
+2. 幕后操盘可以有，但本人在局内也要亲手付代价和风险，且埋线动机须交代「被迫」或「对手该死」。
+3. 句式别复读：不要每条都「越X越Y」、不要每条都「我在……却……」；本批多种句法轮换。
+4. 严守 USER 给的赛道边界与时代质感（不串赛道、不用错时代词、不重复同一种亲属/背景设定）。
+【作者的尺子】USER 里若有「作者亲手选中的卡」，学它们引擎的成色（写法可学、内容不可抄）；若有「作者亲手毙掉的卡」，避开它们的问题（尤其句式和毛病），不要学其句式。
+返回严格 JSON：{"sparks":[{"index":0,"hookLabel":"3-7字短标签","genre":"所属赛道（填 USER 赛道清单之一）","flavor":"气质标签（偏爽点/偏悬疑/偏日常/偏燃等自选，≤10字）","engine":"主角亲手动作循环","cost":"触发+损失+变重","escalationAxis":"因果升级链条","spark":"24-62字卖点","firstAction":"12-28字第1章引爆"}]}。`;
 
-【反模板硬令（整批执行，违者责编直接降分）】
-- 禁止「越X越Y」句式复读：整批最多出现 1 次；
-- \`firstAction\` 句法轮换：动作先行 / 对话先行 / 物件特写 / 倒计时，四种轮着用，禁止整批都是「我在……，却/当场……」同一句法（最多 2 条）；
-- 幕后操盘型必须在 \`engine\` 或 \`firstAction\` 里交代「被迫」或「对手该死」的锚点，否则改成正面硬刚型；
-- 同一切口（繁殖型/直给爽感/奇观公理反转）的高分段不要扎堆——写的时候就主动换切口，别指望责编放水。
+const CRITIC_SYSTEM_V8 = `你是独立筛稿责编，和作者不是同一个人，不替作者圆场；本批没有必须毙掉的配额，杀多少由卡本身决定。
+【先做 100 章拷问（逐条判定布尔，再打分）】
+- \`qActive\`：\`engine\` 是否主角每章亲手执行、亲手冒险？只负责看着/收香/数钱/让徒弟或神明代劳 → false。
+- \`qRegen\`：机制是否每次使用就自动吐出下一个麻烦/新目标？一次性机关、一个梗玩一本书、卖货数钱循环 → false。
+- \`qCost\`：\`cost\` 是否同时有触发条件 + 可见损失 + 随升级变重？只有「背债/留印/变重」空话 → false。
+- \`qScale\`：\`escalationAxis\` 是否是因果链条且至少两级质变？只有地名清单或「越来越强」→ false。
+四问任一 false：\`killed=true\` 且 \`freshnessScore ≤ 5\`（代码会机械执行，你给高了也会被打回）。
+【再判三件事】
+1. 新意：和市面常见套路比，规则/切口/限制有无真微创新（\`noveltyScore\`）；
+2. 长线：机制滚到 50、100 章时还有没有新花样（\`longevityScore\`）；
+3. 硬伤必毙：陈年复印机梗、强力胶拼贴（两个不搭的词硬粘）、赛道串味/现代词出戏、假动机口嗨（喊送死喊亏钱却零代价）、道德爽点错位（拿无辜者当实验品/试药还以此为爽）。
+【打分】\`freshnessScore\`=可用性总分（能不能扩成 100 万字）：四问全过且扛追问 8–10；四问全过但一问勉强 6–7；任一问 false 或硬伤必毙 1–5。
+每条必须给 \`evidence\`：从该卡 \`engine\`/\`cost\`/\`spark\` 里摘一句 ≤20 字的原文片段作证据，verdict 里点明问题（如「Q1主角旁观：『夜里神明替他打工』」）。
+返回严格 JSON：{"reviews":[{"index":0,"freshnessScore":7,"noveltyScore":8,"longevityScore":6,"killed":false,"qActive":true,"qRegen":true,"qCost":true,"qScale":true,"evidence":"原文片段","verdict":"一句话毒舌短评"}]}。`;
 
-五大黄金结构 + 高口碑加分项（每条自然融进 2–3 条，不用硬塞全部！）：
-1. **「好消息 + 坏消息 / 别扭行为前置条件」**：好消息保证爽感，别扭限制制造真实痛感、笑点与长线（严禁只喊“求死/不怕输”却零代价口嗨！）；
-2. **「表里双层信息差」**：主角内心社畜狂叫/只想苟命/小心眼算计 **vs** 外人视角误读成高冷傲慢/绝世高人/最终大反派（两本 9.1 分的共通王牌！）；
-3. **「见证者扩音器」**：实时弹幕/直播间/执法记录仪/模拟器外本体吐槽/帝关万族/高层震惊——让离谱操作有眼睛替读者破防；
-4. **「可无限重开的繁殖容器 / 轻策略取舍外挂」**：新功法词条 / 盲盒开奇物 / 每世轮回 / 每次模拟抽词条继承 / **每日 3 选 1 策略权衡（情报 vs 易暴露临时增益 vs 憋点数换永久）** / 每 3-5 章换新场景；
-5. **赛道边界 & 时代质感**：
-   - 「都市高武」有霓虹都市下的超凡/武道/灵术战斗张力；「都市脑洞」靠国民日常场景+极端错位/骚操作炸场；
-   - 「玄幻脑洞」是大类（包含仙侠修真作为其中一支），同批光谱铺开；「仙侠修真」专注长生/大道/因果/宗门散修/山海志怪；
-   - **严禁用错时代词**（古风玄幻禁止“停电号角 / 弹出一整屏 / PPT / KPI”等现代出戏词！），同批不要重复用“护妹妹”等同一亲属/背景设定，也不要整批复读“世人以为X其实Y”或油腻网梗（“歪嘴/龙王/桀桀桀”）。
+function fingerprintBigrams(text: string): Set<string> {
+  const normalized = text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const grams = new Set<string>();
+  for (let i = 0; i + 1 < normalized.length; i++) {
+    grams.add(normalized.slice(i, i + 2));
+  }
+  return grams;
+}
 
-返回严格 JSON：{"sparks":[{"index":0,"hookLabel":"3-7字短标签","engine":"主角每章亲手执行的主动动作循环","cost":"触发条件+可见损失+随升级变重","escalationAxis":"至少两级的新地图/质变","spark":"24-62字核心脑洞卖点","firstAction":"12-28字第1章引爆瞬间/首日具体动作"}]}。`;
+/** Jaccard similarity over character bigrams of (hookLabel + engine). */
+export function wildSparkSimilarity(
+  a: { hookLabel: string; engine: string },
+  b: { hookLabel: string; engine: string },
+): number {
+  const ga = fingerprintBigrams(`${a.hookLabel} ${a.engine}`);
+  const gb = fingerprintBigrams(`${b.hookLabel} ${b.engine}`);
+  if (ga.size === 0 || gb.size === 0) return 0;
+  let inter = 0;
+  for (const g of ga) if (gb.has(g)) inter++;
+  return inter / (ga.size + gb.size - inter);
+}
 
-const CLICHE_CRITIC_SYSTEM = `你是看过三千本起点/番茄爆款新书、既懂商业爽感又绝不手软的首席筛稿责编。
-【重要原则】**不要因为一个火种属于“直给爽感派 / 繁殖型外挂 / 满级无敌流”就误杀爆款苗子**——也**不要因为 \`spark\` 写出了长线卖点前景就误判它为“剧透”**！
-
-【100 章拷问（v7 生死线，先逐条判定 qActive/qRegen/qCost/qScale 四个布尔，再打分！）】
-- \`qActive\` 主角主动性：\`engine\` 是否是主角每章亲手执行、亲手冒险的动作？主角只负责「看着/收香/数钱/抽词条让徒弟干活/等神明打工」→ false（观众型外挂，必毙）；
-- \`qRegen\` 冲突再生：机制是否每次使用就自动吐出下一个麻烦/新目标？「撤回一次就爽完」「一个梗玩一本书」「卖货数钱无限循环」→ false（一次性机关，必毙）；
-- \`qCost\` 代价咬人：\`cost\` 是否同时有触发条件 + 可见损失 + 随升级变重？只说「背债/留印/变重」空话 → false；
-- \`qScale\` 升级地图：\`escalationAxis\` 是否至少两级新地图/新层级且主角身份或能力有质变？只有「越来越强」→ false。
-**四问任一为 false，必须 \`killed=true\` 且 \`freshnessScore ≤ 5\`，verdict 开头注明哪一问没过（如「Q1主角旁观：只收香不动手」）。第一章再炸也救不了没引擎的卡——「新鲜」不是留卡理由，「能写 100 万字」才是。**
-
-但请你**严格把关（每批至少筛掉 35%–50% 的平庸货，宁缺毋滥！）**。
-只要踩中以下任意一条，**或者你自己评语里出现“一次性 / 逻辑虚 / 略拼贴 / 太被动 / 没代价无聊 / 撞题 / 现代词出戏”**，**必须直接 \`killed=true\` 且 \`freshnessScore ≤ 5\`**（严禁一边骂缺点一边给 6 分放水！）：
-1. **毫无微创新的陈年复印机**：连半点新规则/新切口/新限制都没有；
-2. **段子/强力胶拼贴**：硬粘两个不搭的词、只能笑 2 秒撑不住长篇；
-3. **逻辑虚/命题硬凑**：前提站不住、像硬凑出来凑数的；
-4. **越界失味 / 现代词出戏 / 同批撞题**：仙侠混入非修真西幻或现代办公梗；古风玄幻混入“停电号角”等现代词；同批 2 条以上扎堆同一意象或同一亲属设定（如重复出现“护妹妹”）→ 只留最强 1 条！
-5. **白送平推无张力 或 玩法一次性易熄火**：没有“坏消息/前置限制”，或者爽完第 1 次就没法滚下去；
-6. **假“反向动机”口嗨 / 降智油腻玩梗（5.4 分雷区）**：比如嘴上喊“我要送死/我想亏钱”却毫无真实限制和痛感、纯靠廉价掌掴反派或“歪嘴/龙王/师妹倒贴”撑场面 → 直接毙掉！
-
-评分标准（freshnessScore 从此按「可用性」打：能不能扩成 100 万字）：
-- 1–5 分：killed=true（直接毙掉！四问任一 false 必须落此档）
-- 6–7 分：四问全过但有一问勉强（如代价略轻/升级轴第二级有点虚）
-- 8–10 分：四问全过且扛得住追问、代价每章咬人、升级轴清晰、第 1 章引爆点带劲，一看就能冲榜单！
-verdict 用一句直白毒舌人话（≤24 字），被四问毙掉的必须以「Q1/Q2/Q3/Q4 + 短语」开头。确保输入的每个 index 都有对应评价。
-返回严格 JSON：{"reviews":[{"index":0,"freshnessScore":7,"killed":false,"qActive":true,"qRegen":true,"qCost":true,"qScale":true,"verdict":"..."}]}。`;
+interface FreeSpark {
+  hookLabel: string;
+  genre: string;
+  flavor: string;
+  engine: string;
+  cost: string;
+  escalationAxis: string;
+  spark: string;
+  firstAction: string;
+}
 
 export async function generateWildSparks(
   provider: ModelProvider,
@@ -470,120 +497,156 @@ export async function generateWildSparks(
     genres: string[];
     count?: number;
     avoidAnchors?: string[];
+    /** @deprecated v8 ignores pre-assigned emotion/mode slots; kept for API compat (UI folds them into moodHint). */
     emotionKeys?: string[];
+    /** @deprecated v8 ignores pre-assigned emotion/mode slots; kept for API compat. */
     brainholeModes?: string[];
     moodHint?: string;
+    /** Author-approved cards (few-shot positives), most recent last. */
+    likedExamples?: string[];
+    /** Author-rejected cards (few-shot negatives). */
+    dislikedExamples?: string[];
+    /** Independent critic provider (falls back to `provider`). */
+    criticProvider?: ModelProvider;
   },
 ): Promise<WildSparkResult> {
   if (!isProviderConfigured(provider)) {
     throw new Error(`模型「${provider.name}」尚未配置 API Key`);
   }
+  const criticProvider =
+    options.criticProvider && isProviderConfigured(options.criticProvider)
+      ? options.criticProvider
+      : provider;
 
   const count = Math.min(18, Math.max(6, options.count ?? 15));
-  const collisions = rollWildCollisions(
-    options.genres,
-    count,
-    options.avoidAnchors ?? [],
-    options.emotionKeys,
-    options.brainholeModes,
-  );
-
-  const uniqueGenres = [...new Set(collisions.map((c) => c.genre))];
-  const engineGuide = uniqueGenres
+  const activeGenres =
+    options.genres.length > 0 ? options.genres.filter(Boolean) : ["都市脑洞", "玄幻脑洞"];
+  const genreGuide = [...new Set(activeGenres.map((g) => resolveEngine(g).genre))]
     .map((g) => {
       const e = resolveEngine(g);
       return `【${e.genre}】核心快感：${e.corePleasure}｜舞台：${e.worldFeel}｜切忌：${e.notThis}`;
     })
     .join("\n");
 
-  const slotLines = collisions
-    .map(
-      (c) =>
-        `[${c.index}] 赛道=${c.genre} ｜ 情绪底盘=${c.tone}（${c.emotionDesire}） ｜ 脑洞类型=${c.twist} ｜ 母题=${c.anchor}`,
-    )
-    .join("\n");
+  const likedBlock =
+    options.likedExamples && options.likedExamples.length > 0
+      ? `\n【作者亲手选中的卡（学其引擎成色，不抄内容）】\n${options.likedExamples.slice(-3).map((x) => `- ${x.slice(0, 140)}`).join("\n")}`
+      : "";
+  const dislikedBlock =
+    options.dislikedExamples && options.dislikedExamples.length > 0
+      ? `\n【作者亲手毙掉的卡（避开这些毛病，别学其句式）】\n${options.dislikedExamples.slice(-3).map((x) => `- ${x.slice(0, 140)}`).join("\n")}`
+      : "";
 
-  const modeLegend = [...new Set(collisions.map((c) => c.twist))]
-    .map((label) => {
-      const found = BRAINHOLE_MODES.find((m) => m.label === label);
-      return found ? `- ${found.label}：${found.rule}` : "";
-    })
-    .filter(Boolean)
-    .join("\n");
+  // Small free-form batches; each batch sees what previous batches wrote.
+  const batchSize = 4;
+  const batches = Math.ceil(count / batchSize);
+  const collected: FreeSpark[] = [];
+  const avoidAngles: string[] = [...(options.avoidAnchors ?? [])];
 
-  const divergePrompt = [
-    `【赛道边界】\n${engineGuide}`,
-    `\n【三类脑洞引擎说明】\n${modeLegend}`,
-    `\n请严格按下方 ${collisions.length} 个槽位，各写 1 条火种：**先写 \`engine\`/\`cost\`/\`escalationAxis\` 三件套（每件 16–40 字、缺一不可），再压缩成 \`spark\` 并写 \`firstAction\`**。没有主动引擎的画面再炸也不要写——责编四问会直接毙掉。槽位：\n${slotLines}`,
-    options.moodHint?.trim() ? `\n【作者口味提示】${options.moodHint.trim()}` : "",
-    `\n返回严格 JSON：{"sparks":[...${collisions.length}条]}。`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  for (let b = 0; b < batches; b++) {
+    const n = Math.min(batchSize, count - b * batchSize);
+    if (n <= 0) break;
+    const avoidBlock =
+      avoidAngles.length > 0
+        ? `\n【本轮已写过的角度（不要撞型、不要换词复读）】\n${avoidAngles.slice(-18).map((x) => `- ${x.slice(0, 60)}`).join("\n")}`
+        : "";
+    const userPrompt = [
+      `【赛道边界】\n${genreGuide}`,
+      likedBlock,
+      dislikedBlock,
+      options.moodHint?.trim() ? `\n【作者口味提示】${options.moodHint.trim()}` : "",
+      avoidBlock,
+      `\n请自由创作本批 ${n} 条火种（赛道在下列清单内自选、气质标签自选，不要为了凑标签硬拼设定）：${activeGenres.join("、")}。每条先立 engine/cost/escalationAxis，再压缩成 spark 并写 firstAction。`,
+      `\n返回严格 JSON：{"sparks":[...${n}条]}，index 按本批 0 起编。`,
+    ]
+      .filter(Boolean)
+      .join("\n");
 
-  const divergeRes = await callStructured(
-    provider,
-    DIVERGE_SYSTEM,
-    divergePrompt,
-    RawSparkBatchSchema,
-    {
-      temperature: 0.84,
-      maxTokens: 12288,
+    const batchRes = await callStructured(provider, DIVERGE_SYSTEM_V8, userPrompt, RawSparkBatchSchema, {
+      temperature: 0.95,
+      maxTokens: 8192,
       timeoutMs: 120_000,
-      label: `野火种盲盒v7 ① 引擎优先发散（${uniqueGenres.join("/")} · ${collisions.length}槽）`,
-    },
-  );
+      label: `野火种盲盒v8 ① 自由发散（第 ${b + 1}/${batches} 批 · ${n} 条）`,
+    });
 
-  const byIdx = new Map(divergeRes.data.sparks.map((s) => [s.index, s]));
-  const aligned = collisions
-    .map((c) => {
-      const hit = byIdx.get(c.index);
-      if (!hit) return null;
-      return {
-        ...c,
-        hookLabel: hit.hookLabel.trim(),
-        engine: hit.engine.trim(),
-        cost: hit.cost.trim(),
-        escalationAxis: hit.escalationAxis.trim(),
-        spark: hit.spark.trim(),
-        firstAction: hit.firstAction.trim(),
+    for (const sp of batchRes.data.sparks) {
+      const item: FreeSpark = {
+        hookLabel: sp.hookLabel.trim(),
+        genre: sp.genre.trim() || activeGenres[0]!,
+        flavor: sp.flavor.trim(),
+        engine: sp.engine.trim(),
+        cost: sp.cost.trim(),
+        escalationAxis: sp.escalationAxis.trim(),
+        spark: sp.spark.trim(),
+        firstAction: sp.firstAction.trim(),
       };
-    })
-    .filter((x): x is NonNullable<typeof x> => x !== null);
+      collected.push(item);
+      avoidAngles.push(`${item.hookLabel}：${item.engine.slice(0, 36)}`);
+    }
+  }
 
-  if (aligned.length === 0) {
+  if (collected.length === 0) {
     throw new Error("本轮发散未返回有效火种，请重试");
   }
 
+  // Fingerprint dedupe across batches (deterministic, zero AI).
+  const deduped: FreeSpark[] = [];
+  const dupKilled: WildSpark[] = [];
+  for (const item of collected) {
+    const dup = deduped.some((d) => wildSparkSimilarity(d, item) >= 0.55);
+    if (dup) {
+      dupKilled.push({
+        id: randomUUID(),
+        genre: item.genre,
+        hookLabel: item.hookLabel,
+        spark: item.spark,
+        firstAction: item.firstAction,
+        tone: item.flavor,
+        brainholeType: "",
+        anchor: item.hookLabel,
+        twist: "",
+        freshnessScore: 4,
+        noveltyScore: 4,
+        longevityScore: 3,
+        engine: item.engine,
+        cost: item.cost,
+        escalationAxis: item.escalationAxis,
+        verdict: "与前卡撞型（指纹去重）",
+        killed: true,
+      });
+    } else {
+      deduped.push(item);
+    }
+  }
+
   const criticPrompt = [
-    `以下是刚生成的 ${aligned.length} 条火种（混合了「繁殖型外挂」「直给爽感派」「奇观公理反转」与不同情绪底盘）。**先做 100 章拷问（qActive/qRegen/qCost/qScale），再按老六条必杀线筛稿**——第一章再炸，四问不过也必须毙：`,
-    aligned
+    `以下是刚生成的 ${deduped.length} 条火种。请先做 100 章四问，再按维度打分；没有配额，别为了凑数乱杀或放水：`,
+    deduped
       .map(
-        (a) =>
-          `[${a.index}]（${a.genre} · ${a.tone} · ${a.twist}）${a.hookLabel}：${a.spark} ｜ 引擎：${a.engine} ｜ 代价：${a.cost} ｜ 升级轴：${a.escalationAxis} ｜ 第1天动作：${a.firstAction}`,
+        (a, i) =>
+          `[${i}]（${a.genre} · ${a.flavor}）${a.hookLabel}：${a.spark} ｜ 引擎：${a.engine} ｜ 代价：${a.cost} ｜ 升级轴：${a.escalationAxis} ｜ 第1天动作：${a.firstAction}`,
       )
       .join("\n"),
-    `\n请按 index 逐条返回严格 JSON：{"reviews":[...]}。切记：直给爽感/繁殖外挂只要有新鲜微创新与清晰情绪就该高分保留，别误杀爆款苗子！`,
+    `\n请按 index 逐条返回严格 JSON：{"reviews":[...]}。`,
   ].join("\n");
 
   const criticRes = await callStructured(
-    provider,
-    CLICHE_CRITIC_SYSTEM,
+    criticProvider,
+    CRITIC_SYSTEM_V8,
     criticPrompt,
     CriticBatchSchema,
     {
       temperature: 0.15,
       maxTokens: 8192,
-      timeoutMs: 90_000,
-      label: `野火种盲盒v7 ② 100章拷问可用性筛稿（${aligned.length}条）`,
+      timeoutMs: 120_000,
+      label: `野火种盲盒v8 ② 独立责编筛稿（${deduped.length}条 · 无配额）`,
     },
   );
 
   const reviewByIdx = new Map(criticRes.data.reviews.map((r) => [r.index, r]));
-  const all: WildSpark[] = aligned.map((a) => {
-    const rev = reviewByIdx.get(a.index);
-    // v7 mechanical gate: any failed 100-chapter question kills the spark
-    // (score capped at 5) no matter what the critic's headline score says.
+  const evaluated: WildSpark[] = deduped.map((a, i) => {
+    const rev = reviewByIdx.get(i);
+    // Mechanical 100-chapter gate: any failed question kills (score capped 5).
     const failedQs: string[] = [];
     if (rev) {
       if (!rev.qActive) failedQs.push("Q1主角不主动");
@@ -592,44 +655,38 @@ export async function generateWildSparks(
       if (!rev.qScale) failedQs.push("Q4无升级地图");
     }
     const gateFailed = failedQs.length > 0;
-    const score = rev
-      ? gateFailed
-        ? Math.min(rev.freshnessScore, 5)
-        : rev.freshnessScore
-      : 6;
+    const score = rev ? (gateFailed ? Math.min(rev.freshnessScore, 5) : rev.freshnessScore) : 6;
     const killed = rev ? rev.killed || rev.freshnessScore <= 5 || gateFailed : false;
-    const verdict =
-      gateFailed && rev
-        ? `${rev.verdict}（100章拷问未过：${failedQs.join("、")}）`.slice(0, 110)
-        : (rev?.verdict ?? "通过初筛");
+    let verdict = rev?.verdict ?? "通过初筛";
+    if (gateFailed) verdict = `${verdict}（100章拷问未过：${failedQs.join("、")}）`;
+    if (rev?.evidence) verdict = `${verdict}｜据：「${rev.evidence.slice(0, 24)}」`;
     return {
       id: randomUUID(),
       genre: a.genre,
       hookLabel: a.hookLabel,
       spark: a.spark,
       firstAction: a.firstAction,
-      tone: a.tone,
-      brainholeType: a.twist,
-      anchor: a.anchor,
-      twist: a.twist,
+      tone: a.flavor,
+      brainholeType: "",
+      anchor: a.hookLabel,
+      twist: "",
       freshnessScore: score,
+      noveltyScore: rev?.noveltyScore ?? score,
+      longevityScore: rev?.longevityScore ?? score,
       engine: a.engine,
       cost: a.cost,
       escalationAxis: a.escalationAxis,
-      verdict,
+      verdict: verdict.slice(0, 140),
       killed,
     };
   });
 
+  const all = [...evaluated, ...dupKilled];
   return {
-    fresh: all
-      .filter((s) => !s.killed)
-      .sort((a, b) => b.freshnessScore - a.freshnessScore),
-    killed: all
-      .filter((s) => s.killed)
-      .sort((a, b) => b.freshnessScore - a.freshnessScore),
-    providerName: divergeRes.providerName,
-    model: divergeRes.model,
+    fresh: all.filter((s) => !s.killed).sort((a, b) => b.freshnessScore - a.freshnessScore),
+    killed: all.filter((s) => s.killed).sort((a, b) => b.freshnessScore - a.freshnessScore),
+    providerName: criticProvider.name,
+    model: criticProvider.model,
     generatedAt: new Date().toISOString(),
   };
 }

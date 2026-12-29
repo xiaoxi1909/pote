@@ -156,6 +156,7 @@ export {
   GENRE_SPARK_ENGINES,
   generateWildSparks,
   rollWildCollisions,
+  wildSparkSimilarity,
 } from "./wildsparks.js";
 export type {
   BrainholeModeOption,
