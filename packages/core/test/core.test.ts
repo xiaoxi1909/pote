@@ -886,7 +886,7 @@ describe("@novelos/core multi-model config & spark seeds", () => {
     let seedCalls = 0;
     let ledgerCalls = 0;
     let deriveCalls = 0;
-    // v11: 8 cards = 2 batches x (1 seed + 1 ledger + 1 derive) + critic chunks of 5 = 8 calls.
+    // v12: 8 cards = 2 batches x (1 seed + 1 ledger + 1 derive) + critic chunks of 5 = 8 calls.
     const v9Engines = [
       "每次接新委托都亲手判定情报真伪再决定接单",
       "每次遇袭都亲手判定对方招式破绽并记入档案",
@@ -927,7 +927,11 @@ describe("@novelos/core multi-model config & spark seeds", () => {
               hookLabel: g === 0 ? "老梗倒计时" : `新画面${g}`,
               genre: "玄幻脑洞",
               flavor: g % 2 === 0 ? "爽点直给" : "悬疑探谜",
-              seedLine: `第${g}号穷人一个铜板换一年安稳日子当场生效不赊账`,
+              ruleType: ["结算型", "汇率型", "条件半反转型", "闭环错位型"][g % 4]!,
+              brainholeRule: `第${g}号主角每次亲手判定真线索必得一页可调动的档案当场生效`,
+              halfRule: `第${g}号只能对悬赏委托用且判定错一次就失去接单资格`,
+              repeatLoop: `第${g}号每次接委托都亲手验货定性并记入档案`,
+              originPath: `路${(g % 6) + 1}溯源`,
             };
           }),
         });
@@ -980,16 +984,15 @@ describe("@novelos/core multi-model config & spark seeds", () => {
         content = JSON.stringify({
           reviews: idxs.map((idx) => ({
             index: idx,
-            // idx0: classic cliché kill. idx1: high headline score but Q1 fails
-            // (passive spectator) — the mechanical gate must still kill it.
-            freshnessScore: idx === 0 ? 3 : idx === 1 ? 9 : 8,
-            noveltyScore: idx === 0 ? 2 : 8,
-            longevityScore: idx === 0 ? 2 : idx === 1 ? 3 : 9,
+            // v12 five dims. idx0: all-weak kill (incl. 秒不懂). idx1: flashes
+            // 秒懂/市场 9 but agency+stability collapse — the mechanical gate
+            // must still kill it and cap 可用性 at 5 (market never rescues).
+            understandScore: idx === 0 ? 3 : 9,
+            agencyScore: idx === 0 ? 3 : idx === 1 ? 3 : 8,
+            limitScore: idx === 0 ? 2 : 8,
+            stabilityScore: idx === 0 ? 2 : idx === 1 ? 4 : 9,
+            marketScore: idx === 1 ? 9 : 6,
             killed: idx === 0,
-            qActive: idx !== 1,
-            qRegen: idx !== 0,
-            qCost: true,
-            qScale: true,
             evidence: v9Engines[idx]!.slice(0, 10),
             verdict: idx === 0 ? "陈年倒计时老梗，毙掉" : idx === 1 ? "画面很炸" : "四问全过，留着",
           })),
@@ -1033,14 +1036,19 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(res.killed.map((k) => k.hookLabel)).toContain("新画面1");
       const gated = res.killed.find((k) => k.hookLabel === "新画面1");
       expect(gated?.freshnessScore).toBeLessThanOrEqual(5);
-      expect(gated?.verdict).toContain("Q1主角不主动");
+      expect(gated?.verdict).toContain("Q1主角不主动/不独占");
       expect(gated?.engine).toContain("判定");
       expect(res.fresh[0]?.escalationAxis).toContain("行会收编"); // mock escalation carried through
-      // v11: 2 seed + 2 ledger + 2 derive + 2 critic chunks (8 cards / 5) = 8 calls; ledger fields ride on every kept card
+      // v12: 2 seed + 2 ledger + 2 derive + 2 critic chunks (8 cards / 5) = 8 calls; seed triple + ledger dims ride on every kept card
       expect(callCount).toBe(8);
       expect(res.fresh.every((f) => f.boon.length > 0 && f.witness.length > 0 && f.assetLedger.length > 0)).toBe(true);
       expect(res.fresh.every((f) => f.assetLedger.length <= 150 && f.seat.length <= 150)).toBe(true);
+      expect(res.fresh.every((f) => f.brainholeRule.length >= 8 && f.halfRule.length >= 4 && f.repeatLoop.length >= 4)).toBe(true);
       expect(res.fresh.every((f) => typeof f.noveltyScore === "number" && typeof f.longevityScore === "number")).toBe(true);
+      // v12 five dims are real numbers on kept cards; 可用性 is their structural mean (idx>=2: (9+8+8+9)/4 = 9 -> 8.5 rounds 8 or 9)
+      expect(res.fresh.every((f) => typeof f.understandScore === "number" && typeof f.agencyScore === "number" && typeof f.limitScore === "number" && typeof f.stabilityScore === "number" && typeof f.marketScore === "number")).toBe(true);
+      expect(gated?.agencyScore).toBe(3);
+      expect(gated?.marketScore).toBe(9); // 市场9分也救不了主动度塌房
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }

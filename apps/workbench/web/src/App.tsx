@@ -190,6 +190,16 @@ export function App() {
       freshnessScore: number;
       noveltyScore?: number;
       longevityScore?: number;
+      brainholeRule?: string;
+      ruleType?: string;
+      halfRule?: string;
+      repeatLoop?: string;
+      originPath?: string;
+      understandScore?: number;
+      agencyScore?: number;
+      limitScore?: number;
+      stabilityScore?: number;
+      marketScore?: number;
       engine?: string;
       cost?: string;
       escalationAxis?: string;
@@ -216,6 +226,16 @@ export function App() {
       freshnessScore: number;
       noveltyScore?: number;
       longevityScore?: number;
+      brainholeRule?: string;
+      ruleType?: string;
+      halfRule?: string;
+      repeatLoop?: string;
+      originPath?: string;
+      understandScore?: number;
+      agencyScore?: number;
+      limitScore?: number;
+      stabilityScore?: number;
+      marketScore?: number;
       engine?: string;
       cost?: string;
       escalationAxis?: string;
@@ -232,8 +252,8 @@ export function App() {
     try { return JSON.parse(localStorage.getItem("novelos.wildDisliked.v1") ?? "[]") as string[]; } catch { return []; }
   });
   const [hiddenWildIds, setHiddenWildIds] = useState<string[]>([]);
-  const rememberWildExample = (kind: "liked" | "disliked", w: { hookLabel: string; spark: string; engine?: string; boon?: string; bane?: string }) => {
-    const line = `${w.hookLabel}：${w.spark}${w.boon ? `（双面：${w.boon.slice(0, 26)}／${(w.bane ?? "").slice(0, 26)}）` : ""}${w.engine ? `（引擎：${w.engine.slice(0, 40)}）` : ""}`;
+  const rememberWildExample = (kind: "liked" | "disliked", w: { hookLabel: string; spark: string; engine?: string; boon?: string; bane?: string; brainholeRule?: string; halfRule?: string; repeatLoop?: string }) => {
+    const line = `${w.hookLabel}：${w.spark}${w.brainholeRule ? `（规则：${w.brainholeRule.slice(0, 34)}｜限制：${(w.halfRule ?? "").slice(0, 22)}｜循环：${(w.repeatLoop ?? "").slice(0, 22)}）` : w.boon ? `（双面：${w.boon.slice(0, 26)}／${(w.bane ?? "").slice(0, 26)}）` : ""}${w.engine ? `（引擎：${w.engine.slice(0, 40)}）` : ""}`;
     if (kind === "liked") {
       setWildLiked((prev) => {
         const next = [...prev.filter((x) => x !== line), line].slice(-12);
@@ -657,7 +677,7 @@ export function App() {
       return;
     }
     if (directMode) {
-      showToast("野火种盲盒（脑洞先行四段式）目前需走本地服务模式（关闭右上角浏览器直连）", "error");
+      showToast("野火种盲盒（主角规则＋半条限制＋重复循环先行）目前需走本地服务模式（关闭右上角浏览器直连）", "error");
       return;
     }
     setWildBusy(true);
@@ -690,7 +710,7 @@ export function App() {
         ...res.killed.map((x) => x.anchor),
       ]);
       showToast(
-        `一句话脑洞先行生成 ${res.fresh.length + res.killed.length} 条火种 → 独立责编已毙掉 ${res.killed.length} 条，留下 ${res.fresh.length} 条${wildLiked.length || wildDisliked.length ? "（已结合你的历史品味）" : ""}！`,
+        `真脑洞三件套（规则句＋半条限制＋重复循环）先行生成 ${res.fresh.length + res.killed.length} 条火种 → 五维责编已毙掉 ${res.killed.length} 条，留下 ${res.fresh.length} 条${wildLiked.length || wildDisliked.length ? "（已结合你的历史品味）" : ""}！`,
         "ok",
       );
     } catch (err) {
@@ -704,7 +724,7 @@ export function App() {
     const tempSeed: LivingSeed = {
       id: w.id,
       entryMode: "concept",
-      sourceNote: `野火种v8（${w.genre} · ${w.tone ?? "自由"}）`,
+      sourceNote: `野火种v12真脑洞（${w.genre} · ${w.ruleType ?? "规则"}）规则：${w.brainholeRule ?? w.spark}｜限制：${w.halfRule ?? "—"}｜循环：${w.repeatLoop ?? "—"}`,
       title: w.hookLabel,
       oneLiner: w.spark,
       aliveFactor: w.verdict,
@@ -714,7 +734,7 @@ export function App() {
         "中期：顺着这条反常规则滚大利益、代价与势力博弈",
         "后期：掀开这个异变背后的更大世界真相",
       ],
-      tags: [w.genre, w.hookLabel],
+      tags: [w.genre, w.hookLabel, ...(w.ruleType ? [w.ruleType] : [])],
       providerId: "wild",
       providerName: "野火种盲盒",
       modelName: "",
@@ -1599,7 +1619,7 @@ export function App() {
                           </div>
                           <span
                             className={`badge ${w.freshnessScore >= 8 ? "sage" : ""}`}
-                            title="独立毒舌责编按「100 章拷问」给出的可用性评分（1-10）：主角主动性/冲突再生/代价咬人/升级地图四问全过才允许 ≥6"
+                            title="可用性 = 秒懂/主动/限制/稳定四维结构均值（代码计算）；任一结构维 <6 封顶5分并毙掉；市场参考分不参与生死"
                           >
                             可用性 {w.freshnessScore}/10
                           </span>
@@ -1607,6 +1627,14 @@ export function App() {
                         <div style={{ fontSize: 14, lineHeight: 1.65, fontWeight: 500 }}>
                           {w.spark}
                         </div>
+                        {w.brainholeRule && (
+                          <div style={{ fontSize: 12, color: "var(--ink-soft)", lineHeight: 1.55, borderLeft: "3px solid var(--accent)", paddingLeft: 8 }}>
+                            <div><strong style={{ color: "var(--ink)" }}>脑洞规则{w.ruleType ? `（${w.ruleType}）` : ""}：</strong>{w.brainholeRule}</div>
+                            {w.halfRule && <div><strong style={{ color: "var(--ink)" }}>半条限制：</strong>{w.halfRule}</div>}
+                            {w.repeatLoop && <div><strong style={{ color: "var(--ink)" }}>重复循环：</strong>{w.repeatLoop}</div>}
+                            {w.originPath && <div style={{ color: "var(--ink-faint)" }}>溯源：{w.originPath}</div>}
+                          </div>
+                        )}
                         {(w.engine || w.cost || w.escalationAxis) && (
                           <div style={{ fontSize: 11.5, color: "var(--ink-soft)", lineHeight: 1.55 }}>
                             {w.engine && <div><strong style={{ color: "var(--ink)" }}>引擎（主角每章亲手做什么）：</strong>{w.engine}</div>}
@@ -1631,13 +1659,16 @@ export function App() {
                         )}
                         <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>
                           气质：{w.tone || "—"}
-                          {typeof w.noveltyScore === "number" ? ` · 新鲜 ${w.noveltyScore}` : ""}
-                          {typeof w.longevityScore === "number" ? ` · 长线 ${w.longevityScore}` : ""}
+                          {typeof w.understandScore === "number" ? ` · 秒懂 ${w.understandScore}` : typeof w.noveltyScore === "number" ? ` · 秒懂 ${w.noveltyScore}` : ""}
+                          {typeof w.agencyScore === "number" ? ` · 主动 ${w.agencyScore}` : ""}
+                          {typeof w.limitScore === "number" ? ` · 限制 ${w.limitScore}` : ""}
+                          {typeof w.stabilityScore === "number" ? ` · 稳定 ${w.stabilityScore}` : typeof w.longevityScore === "number" ? ` · 稳定 ${w.longevityScore}` : ""}
+                          {typeof w.marketScore === "number" ? ` · 市场参考 ${w.marketScore}` : ""}
                           {wildLiked.length + wildDisliked.length > 0 ? ` · 历史尺子：在学（选中 ${wildLiked.length} / 毙掉 ${wildDisliked.length}）` : ""}
                         </div>
                         {w.boon && (
                           <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>
-                            世界：{w.worldOrder}｜双面：{w.boon}／{w.bane}
+                            底座：{w.worldOrder}｜兑现/咬人：{w.boon}／{w.bane}
                           </div>
                         )}
                         {w.witness && (
