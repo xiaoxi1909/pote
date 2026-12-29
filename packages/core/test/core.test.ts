@@ -24,6 +24,7 @@ import {
   parseRetryAfterMs,
   cleanTitle,
   clearAiTraces,
+  clearProviderCapabilityNotes,
   distillFragment,
   draftChapterTwoPass,
   extractChapterBookkeeping,
@@ -682,6 +683,87 @@ describe("@novelos/core multi-model config & spark seeds", () => {
         expect(h.bodies[1]).toContain("直接输出 JSON正文本身");
       } finally { await new Promise<void>((r) => h.server.close(() => r())); }
     }
+  });
+
+  it("root-cause: thinking-param rejection and jsonMode stalls are learned per provider and never repeated", async () => {
+    clearProviderCapabilityNotes();
+    const { z } = await import("zod");
+    const schema = z.object({ items: z.array(z.object({ index: z.number(), label: z.string().min(1) })).min(1) });
+    const okJson = (label: string) => ({
+      model: "m", usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ items: [{ index: 0, label }] }) } }],
+    });
+    const reasoningOnly = {
+      model: "m", usage: { prompt_tokens: 1, completion_tokens: 5193, total_tokens: 5194 },
+      choices: [{ finish_reason: "stop", message: { reasoning_content: "想了很多但没有正文", content: "" } }],
+    };
+    const startMock = async (handler: (body: string) => { status: number; payload: unknown }) => {
+      const bodies: string[] = [];
+      const server = createServer(async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const ch of req) chunks.push(ch as Buffer);
+        const body = Buffer.concat(chunks).toString("utf-8");
+        bodies.push(body);
+        const { status, payload } = handler(body);
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(payload));
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const addr = server.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      return { server, port, bodies };
+    };
+    const prov = (id: string, port: number, preset: ModelProvider["preset"]): ModelProvider => ({
+      id, name: id, preset, baseUrl: `http://127.0.0.1:${port}/v1`, model: "m", apiKey: "k", enabled: true,
+    });
+
+    // Case C: gateway 400s on reasoning_effort -> resend without it in the SAME
+    // callChat, and never send it again for this provider (jsonMode itself was fine).
+    {
+      const h = await startMock((body) =>
+        body.includes("reasoning_effort")
+          ? { status: 400, payload: { error: { message: "unknown parameter: reasoning_effort" } } }
+          : { status: 200, payload: okJson("无思考直达") },
+      );
+      try {
+        const pvd = prov("rc-thinking", h.port, "custom");
+        const r1 = await callStructured(pvd, "sys", "user", schema, { maxTokens: 4096, timeoutMs: 30_000 });
+        expect(r1.data.items[0]!.label).toBe("无思考直达");
+        expect(h.bodies).toHaveLength(2);
+        expect(h.bodies[0]).toContain("reasoning_effort");
+        expect(h.bodies[1]).not.toContain("reasoning_effort");
+        expect(h.bodies[1]).toContain("response_format");
+        const r2 = await callStructured(pvd, "sys", "user2", schema, { maxTokens: 4096, timeoutMs: 30_000 });
+        expect(r2.data.items[0]!.label).toBe("无思考直达");
+        expect(h.bodies).toHaveLength(3);
+        expect(h.bodies[2]).not.toContain("reasoning_effort"); // learned, never repeated
+        expect(h.bodies[2]).toContain("response_format"); // jsonMode itself not blamed
+      } finally { await new Promise<void>((r) => h.server.close(() => r())); }
+    }
+
+    // Case D: provider stalls reasoning-only whenever response_format is sent ->
+    // breaker trips once; every later structured call goes straight to plain mode.
+    {
+      const h = await startMock((body) =>
+        body.includes("response_format")
+          ? { status: 200, payload: reasoningOnly }
+          : { status: 200, payload: okJson("纯文本直达") },
+      );
+      try {
+        const pvd = prov("rc-jsonmode", h.port, "deepseek");
+        const r1 = await callStructured(pvd, "sys", "user", schema, { maxTokens: 4096, timeoutMs: 30_000 });
+        expect(r1.data.items[0]!.label).toBe("纯文本直达");
+        expect(h.bodies).toHaveLength(2);
+        expect(h.bodies[0]).toContain("response_format");
+        expect(h.bodies[0]).toContain('"thinking"'); // suppression attempted on first contact
+        expect(h.bodies[1]).not.toContain("response_format");
+        const r2 = await callStructured(pvd, "sys", "user2", schema, { maxTokens: 4096, timeoutMs: 30_000 });
+        expect(r2.data.items[0]!.label).toBe("纯文本直达");
+        expect(h.bodies).toHaveLength(3); // exactly one straight-plain call, no jsonMode probe
+        expect(h.bodies[2]).not.toContain("response_format");
+      } finally { await new Promise<void>((r) => h.server.close(() => r())); }
+    }
+    clearProviderCapabilityNotes();
   });
 
   it("runs full M2 chapter director loop (directions -> 2-pass draft -> rewrite -> bookkeep -> resolve event)", async () => {

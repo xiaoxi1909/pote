@@ -240,6 +240,8 @@ export interface AiTraceEntry {
   temperature?: number;
   maxTokens?: number;
   jsonMode?: boolean;
+  /** 本次请求是否带了关闭思考的参数（thinking disabled / reasoning_effort=low） */
+  thinkingSuppressed?: boolean;
   systemPrompt: string;
   userPrompt: string;
   reasoning?: string;
@@ -290,6 +292,47 @@ export function listAiTraces(limit = 40): AiTraceEntry[] {
 
 export function clearAiTraces(): void {
   aiTraces.length = 0;
+}
+
+// ---------------------------------------------------------------------------
+// Per-provider learned capabilities (root-cause fix for reasoning-only empty
+// replies). Retrying harder against the same trigger does not fix anything:
+//  (a) response_format=json_object makes some thinking models/gateways burn
+//      the whole budget on reasoning_content and stop without content.
+//      Once a provider stalls this way, jsonMode is permanently skipped
+//      for that provider+model (plain mode + local salvage is already
+//      robust; jsonMode bought little).
+//  (b) Thinking itself is the budget thief. Structured calls therefore ask
+//      the gateway to suppress it (DeepSeek: thinking disabled; generic
+//      OpenAI-compatible: reasoning_effort=low). If the gateway rejects the
+//      parameter (HTTP 400), we learn that too and never send it again.
+// Registry is in-memory per long-lived server process.
+// ---------------------------------------------------------------------------
+interface ProviderCaps {
+  jsonModeBad?: boolean;
+  thinkingRejected?: boolean;
+}
+const providerCapsRegistry = new Map<string, ProviderCaps>();
+function capsKey(provider: ModelProvider): string {
+  return `${provider.id}|${provider.baseUrl}|${provider.model}`;
+}
+function providerCapsFor(provider: ModelProvider): ProviderCaps {
+  const key = capsKey(provider);
+  let caps = providerCapsRegistry.get(key);
+  if (!caps) {
+    caps = {};
+    providerCapsRegistry.set(key, caps);
+  }
+  return caps;
+}
+export function clearProviderCapabilityNotes(): void {
+  providerCapsRegistry.clear();
+}
+function thinkingSuppressionParams(provider: ModelProvider): Record<string, unknown> {
+  if (providerCapsFor(provider).thinkingRejected) return {};
+  if (provider.preset === "deepseek") return { thinking: { type: "disabled" } };
+  if (provider.preset === "ollama") return {};
+  return { reasoning_effort: "low" };
 }
 
 // ---------------------------------------------------------------------------
@@ -372,6 +415,8 @@ export async function callChat(
     jsonMode?: boolean;
     sessionId?: string;
     label?: string;
+    /** Ask the gateway to turn thinking/reasoning off for this call. */
+    suppressThinking?: boolean;
   } = {},
 ): Promise<ChatResult> {
   if (!isProviderConfigured(provider)) {
@@ -413,6 +458,10 @@ export async function callChat(
     temperature: options.temperature ?? provider.temperature ?? 0.9,
     ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}),
     jsonMode: Boolean(options.jsonMode),
+    thinkingSuppressed: Boolean(
+      options.suppressThinking &&
+        Object.keys(thinkingSuppressionParams(provider)).length > 0,
+    ),
     systemPrompt: capText(systemText, 6000),
     userPrompt: capText(userText, 8000),
   };
@@ -439,15 +488,23 @@ export async function callChat(
     // ignore malformed URL; fetch below will surface a clear error
   }
 
-  const body: Record<string, unknown> = {
-    model: provider.model,
-    messages,
-    temperature: options.temperature ?? provider.temperature ?? 0.9,
+  const buildPayload = (withThinkingParams: boolean): string => {
+    const body: Record<string, unknown> = {
+      model: provider.model,
+      messages,
+      temperature: options.temperature ?? provider.temperature ?? 0.9,
+    };
+    if (options.maxTokens) body.max_tokens = options.maxTokens;
+    if (options.jsonMode) body.response_format = { type: "json_object" };
+    if (withThinkingParams) Object.assign(body, thinkingSuppressionParams(provider));
+    return JSON.stringify(body);
   };
-  if (options.maxTokens) body.max_tokens = options.maxTokens;
-  if (options.jsonMode) body.response_format = { type: "json_object" };
-
-  const payload = JSON.stringify(body);
+  let sentThinkingParams = Boolean(
+    options.suppressThinking &&
+      Object.keys(thinkingSuppressionParams(provider)).length > 0,
+  );
+  let payload = buildPayload(sentThinkingParams);
+  let retriedWithoutThinking = false;
 
   try {
     let res: Response | undefined;
@@ -470,6 +527,22 @@ export async function callChat(
           body: payload,
           signal: controller.signal,
         });
+        // Gateway rejected the thinking-suppression parameter (HTTP 400):
+        // learn it permanently for this provider and resend without it,
+        // instead of failing the call or re-sending it every time.
+        if (res.status === 400 && sentThinkingParams && !retriedWithoutThinking) {
+          providerCapsFor(provider).thinkingRejected = true;
+          retriedWithoutThinking = true;
+          sentThinkingParams = false;
+          trace.thinkingSuppressed = false;
+          payload = buildPayload(false);
+          try {
+            await res.body?.cancel();
+          } catch {
+            // body already gone — fresh socket anyway (Connection: close)
+          }
+          continue;
+        }
         // 429 / 5xx from the gateway: back off (honoring Retry-After) and retry.
         if ((res.status === 429 || res.status >= 500) && attempt < AI_MAX_ATTEMPTS) {
           const waitMs = computeBackoffMs(
@@ -730,7 +803,14 @@ export async function callStructured<T>(
   system: string,
   user: string,
   schema: ZodType<T>,
-  options: { temperature?: number; maxTokens?: number; timeoutMs?: number; label?: string } = {},
+  options: {
+    temperature?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+    label?: string;
+    /** Default true for structured calls: thinking is the budget thief behind reasoning-only empty replies. */
+    suppressThinking?: boolean;
+  } = {},
 ): Promise<{ data: T; latencyMs: number; model: string; providerName: string }> {
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
     {
@@ -763,22 +843,15 @@ export async function callStructured<T>(
     }
   };
 
-  let first: ChatResult;
-  try {
-    first = await callChat(provider, messages, { ...options, jsonMode: true });
-  } catch (err) {
-    const msg = (err as Error).message;
-    const isEmptyReply = msg.includes("返回了空内容");
-    const shouldRetryPlain =
-      (msg.includes("HTTP 400") && msg.toLowerCase().includes("response_format")) ||
-      isEmptyReply;
-    if (!shouldRetryPlain) throw err;
-    const harvested = harvestReasoning(err);
-    if (harvested !== null) {
-      return { data: harvested, latencyMs: 0, model: provider.model, providerName: provider.name };
-    }
-    let lastErr: unknown = err;
-    first = undefined as unknown as ChatResult;
+  const caps = providerCapsFor(provider);
+  const suppressThinking = options.suppressThinking ?? true;
+
+  // Plain-mode escalation ladder (used once jsonMode is known-bad for this
+  // provider, or after it stalls): rising budget, falling temperature,
+  // explicit "emit the body directly" instruction, reasoning harvest on
+  // every failure.
+  const plainEscalate = async (): Promise<{ chat: ChatResult } | { harvested: T }> => {
+    let lastErr: unknown = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       const bumpedMax = Math.min(
         32_768,
@@ -786,7 +859,7 @@ export async function callStructured<T>(
       );
       const retryTemp = Math.min(options.temperature ?? 0.9, [0.7, 0.4, 0.2][attempt - 1]!);
       try {
-        first = await callChat(
+        const chat = await callChat(
           provider,
           [
             ...messages,
@@ -796,29 +869,60 @@ export async function callStructured<T>(
                 "注意：上一次响应只输出了思考过程、没有输出最终内容。请跳过长篇推理，直接输出 JSON正文本身。",
             },
           ],
-          { ...options, temperature: retryTemp, maxTokens: bumpedMax, jsonMode: false },
+          {
+            ...options,
+            temperature: retryTemp,
+            maxTokens: bumpedMax,
+            jsonMode: false,
+            suppressThinking,
+          },
         );
-        lastErr = null;
-        break;
+        return { chat };
       } catch (retryErr) {
         lastErr = retryErr;
         const harvestedRetry = harvestReasoning(retryErr);
-        if (harvestedRetry !== null) {
-          return {
-            data: harvestedRetry,
-            latencyMs: 0,
-            model: provider.model,
-            providerName: provider.name,
-          };
-        }
+        if (harvestedRetry !== null) return { harvested: harvestedRetry };
         if (!(retryErr as Error).message.includes("返回了空内容")) break;
       }
     }
-    if (!first || lastErr !== null) {
-      throw new Error(
-        `模型「${provider.name}」${options.label ? `（${options.label}）` : ""}连续多次只输出推理内容、未输出最终 JSON（${summarizeStructuredError(lastErr)}）。已自动抬高输出预算并降低温度重试仍未恢复——请稍后重试，或给该角色换用非推理模型/更稳的模型。`,
-      );
+    throw new Error(
+      `模型「${provider.name}」${options.label ? `（${options.label}）` : ""}连续多次只输出推理内容、未输出最终 JSON（${summarizeStructuredError(lastErr)}）。已关闭思考并抬高预算重试仍未恢复——请稍后重试，或给该角色换用非推理模型/更稳的模型。`,
+    );
+  };
+
+  let first: ChatResult;
+  if (!caps.jsonModeBad) {
+    try {
+      first = await callChat(provider, messages, {
+        ...options,
+        jsonMode: true,
+        suppressThinking,
+      });
+    } catch (err) {
+      const msg = (err as Error).message;
+      const jsonModeCulprit =
+        msg.includes("返回了空内容") ||
+        (msg.includes("HTTP 400") && msg.toLowerCase().includes("response_format"));
+      if (!jsonModeCulprit) throw err;
+      // Root cause elimination: this provider stalls under jsonMode — never
+      // send response_format to it again (remembered for the process).
+      caps.jsonModeBad = true;
+      const harvested = harvestReasoning(err);
+      if (harvested !== null) {
+        return { data: harvested, latencyMs: 0, model: provider.model, providerName: provider.name };
+      }
+      const esc = await plainEscalate();
+      if ("harvested" in esc) {
+        return { data: esc.harvested, latencyMs: 0, model: provider.model, providerName: provider.name };
+      }
+      first = esc.chat;
     }
+  } else {
+    const esc = await plainEscalate();
+    if ("harvested" in esc) {
+      return { data: esc.harvested, latencyMs: 0, model: provider.model, providerName: provider.name };
+    }
+    first = esc.chat;
   }
 
   const parseAttempt = (raw: string) => {
@@ -867,6 +971,7 @@ export async function callStructured<T>(
         temperature: 0.2,
         maxTokens: Math.min(32_768, Math.max(options.maxTokens ?? 0, 16_384)),
         jsonMode: false,
+        suppressThinking,
       },
     );
     try {

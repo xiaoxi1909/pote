@@ -103,11 +103,40 @@ function makeId(): string {
   return `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+// Learned per-provider capabilities (mirror of core ai.ts): thinking models
+// that stall reasoning-only under response_format=json_object get jsonMode
+// permanently skipped; gateways that 400 on thinking params never see them again.
+interface BrowserCaps {
+  jsonModeBad?: boolean;
+  thinkingRejected?: boolean;
+}
+const browserCapsRegistry = new Map<string, BrowserCaps>();
+function browserCapsFor(provider: PublicModelProvider): BrowserCaps {
+  const key = `${provider.id}|${provider.baseUrl}|${provider.model}`;
+  let caps = browserCapsRegistry.get(key);
+  if (!caps) {
+    caps = {};
+    browserCapsRegistry.set(key, caps);
+  }
+  return caps;
+}
+function browserThinkingParams(provider: PublicModelProvider): Record<string, unknown> {
+  if (browserCapsFor(provider).thinkingRejected) return {};
+  if (provider.preset === "deepseek") return { thinking: { type: "disabled" } };
+  if (provider.preset === "ollama") return {};
+  return { reasoning_effort: "low" };
+}
+
 async function browserChat(
   provider: PublicModelProvider,
   apiKey: string,
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
-  options: { temperature?: number; maxTokens?: number; jsonMode?: boolean } = {},
+  options: {
+    temperature?: number;
+    maxTokens?: number;
+    jsonMode?: boolean;
+    suppressThinking?: boolean;
+  } = {},
 ): Promise<{ text: string; latencyMs: number; model: string }> {
   if (!provider.baseUrl.trim() || !provider.model.trim()) {
     throw new Error(`模型「${provider.name}」缺少 Base URL 或模型 ID`);
@@ -127,6 +156,9 @@ async function browserChat(
   };
   if (options.maxTokens) body.max_tokens = options.maxTokens;
   if (options.jsonMode) body.response_format = { type: "json_object" };
+  const thinkingParams = options.suppressThinking ? browserThinkingParams(provider) : {};
+  const hasThinkingParams = Object.keys(thinkingParams).length > 0;
+  if (hasThinkingParams) Object.assign(body, thinkingParams);
 
   const started = Date.now();
   let endpointHost = endpoint;
@@ -149,6 +181,7 @@ async function browserChat(
     temperature: options.temperature ?? provider.temperature ?? 0.9,
     ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}),
     jsonMode: Boolean(options.jsonMode),
+    thinkingSuppressed: hasThinkingParams,
     systemPrompt: sysText.slice(0, 6000),
     userPrompt: usrText.slice(0, 8000),
   };
@@ -160,7 +193,17 @@ async function browserChat(
   // a retry simply fires a brand-new request). Per-attempt 180s abort keeps
   // a hung socket from blocking the UI forever.
   const BROWSER_MAX_ATTEMPTS = 3;
-  const payload = JSON.stringify(body);
+  const buildPayload = (withThinking: boolean): string => {
+    const b: Record<string, unknown> = { ...body };
+    if (!withThinking) {
+      delete b.thinking;
+      delete b.reasoning_effort;
+    }
+    return JSON.stringify(b);
+  };
+  let sentThinkingParams = hasThinkingParams;
+  let retriedWithoutThinking = false;
+  let payload = buildPayload(sentThinkingParams);
   let res: Response | undefined;
   let rawText = "";
   let attemptsMade = 0;
@@ -176,6 +219,15 @@ async function browserChat(
         body: payload,
         signal: ctrl.signal,
       });
+      if (res.status === 400 && sentThinkingParams && !retriedWithoutThinking) {
+        browserCapsFor(provider).thinkingRejected = true;
+        retriedWithoutThinking = true;
+        sentThinkingParams = false;
+        trace.thinkingSuppressed = false;
+        payload = buildPayload(false);
+        try { await res.body?.cancel(); } catch { /* ignore */ }
+        continue;
+      }
       if ((res.status === 429 || res.status >= 500) && attempt < BROWSER_MAX_ATTEMPTS) {
         try { await res.body?.cancel(); } catch { /* ignore */ }
         await new Promise((r) => setTimeout(r, 1200 * 2 ** (attempt - 1)));
@@ -252,7 +304,8 @@ async function browserChat(
         ? rawContent.map((x) => x.text ?? "").join("")
         : "";
   if (!text.trim()) {
-    const err = new Error(`模型「${provider.name}」返回了空内容`);
+    const err = new Error(`模型「${provider.name}」返回了空内容`) as Error & { reasoning?: string };
+    if (reasoning) err.reasoning = reasoning;
     trace.status = "error";
     trace.finishedAt = new Date().toISOString();
     trace.durationMs = Date.now() - started;
@@ -277,7 +330,7 @@ async function browserStructured<T>(
   system: string,
   user: string,
   validate: (obj: unknown) => T,
-  options: { temperature?: number; maxTokens?: number } = {},
+  options: { temperature?: number; maxTokens?: number; suppressThinking?: boolean } = {},
 ): Promise<{ data: T; latencyMs: number; model: string }> {
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
     {
@@ -287,16 +340,79 @@ async function browserStructured<T>(
     { role: "user", content: user },
   ];
 
-  let first: { text: string; latencyMs: number; model: string };
-  try {
-    first = await browserChat(provider, apiKey, messages, { ...options, jsonMode: true });
-  } catch (err) {
-    const msg = (err as Error).message;
-    if (msg.includes("HTTP 400") && msg.toLowerCase().includes("response_format")) {
-      first = await browserChat(provider, apiKey, messages, { ...options, jsonMode: false });
-    } else {
-      throw err;
+  const caps = browserCapsFor(provider);
+  const suppressThinking = options.suppressThinking ?? true;
+  const harvest = (err: unknown): T | null => {
+    const reasoning = (err as { reasoning?: string })?.reasoning;
+    if (!reasoning) return null;
+    try {
+      return validate(JSON.parse(extractJsonBlock(reasoning)) as unknown);
+    } catch {
+      return null;
     }
+  };
+  const plainEscalate = async (): Promise<
+    { chat: { text: string; latencyMs: number; model: string } } | { harvested: T }
+  > => {
+    let lastErr: unknown = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const bumpedMax = Math.min(
+        32_768,
+        Math.max(options.maxTokens ?? 0, 16_384 * attempt),
+      );
+      const retryTemp = Math.min(options.temperature ?? 0.9, [0.7, 0.4, 0.2][attempt - 1]!);
+      try {
+        const chat = await browserChat(
+          provider,
+          apiKey,
+          [
+            ...messages,
+            {
+              role: "user",
+              content:
+                "注意：上一次响应只输出了思考过程、没有输出最终内容。请跳过长篇推理，直接输出 JSON正文本身。",
+            },
+          ],
+          { ...options, temperature: retryTemp, maxTokens: bumpedMax, jsonMode: false, suppressThinking },
+        );
+        return { chat };
+      } catch (retryErr) {
+        lastErr = retryErr;
+        const h = harvest(retryErr);
+        if (h !== null) return { harvested: h };
+        if (!(retryErr as Error).message.includes("返回了空内容")) break;
+      }
+    }
+    throw new Error(
+      `模型「${provider.name}」连续多次只输出推理内容、未输出最终 JSON（${(lastErr as Error)?.message ?? "未知错误"}）。已关闭思考并抬高预算重试仍未恢复——请稍后重试，或换用非推理模型。`,
+    );
+  };
+
+  let first: { text: string; latencyMs: number; model: string };
+  if (!caps.jsonModeBad) {
+    try {
+      first = await browserChat(provider, apiKey, messages, {
+        ...options,
+        jsonMode: true,
+        suppressThinking,
+      });
+    } catch (err) {
+      const msg = (err as Error).message;
+      const culprit =
+        msg.includes("返回了空内容") ||
+        (msg.includes("HTTP 400") && msg.toLowerCase().includes("response_format"));
+      if (!culprit) throw err;
+      caps.jsonModeBad = true;
+      const h = harvest(err);
+      if (h !== null) return { data: h, latencyMs: 0, model: provider.model };
+      const esc = await plainEscalate();
+      if ("harvested" in esc) return { data: esc.harvested, latencyMs: 0, model: provider.model };
+      first = esc.chat;
+    }
+  } else {
+    const esc = await plainEscalate();
+    if ("harvested" in esc) return { data: esc.harvested, latencyMs: 0, model: provider.model };
+    first = esc.chat;
   }
 
   try {
@@ -317,7 +433,13 @@ async function browserStructured<T>(
           content: `上一条 JSON 校验失败：${(firstErr as Error).message.slice(0, 300)}。请严格修复并只输出合法 JSON。`,
         },
       ],
-      { ...options, temperature: 0.2, jsonMode: false },
+      {
+        ...options,
+        temperature: 0.2,
+        maxTokens: Math.min(32_768, Math.max(options.maxTokens ?? 0, 16_384)),
+        jsonMode: false,
+        suppressThinking,
+      },
     );
     return {
       data: validate(JSON.parse(extractJsonBlock(retry.text))),

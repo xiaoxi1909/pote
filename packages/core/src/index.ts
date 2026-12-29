@@ -67,6 +67,7 @@ export {
   parseRetryAfterMs,
   callStructured,
   clearAiTraces,
+  clearProviderCapabilityNotes,
   extractJsonBlock,
   salvageTruncatedJson,
   summarizeStructuredError,

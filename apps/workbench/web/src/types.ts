@@ -300,6 +300,7 @@ export interface AiTraceEntry {
   temperature?: number;
   maxTokens?: number;
   jsonMode?: boolean;
+  thinkingSuppressed?: boolean;
   systemPrompt: string;
   userPrompt: string;
   reasoning?: string;
