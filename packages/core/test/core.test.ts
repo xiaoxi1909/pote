@@ -861,27 +861,28 @@ describe("@novelos/core multi-model config & spark seeds", () => {
     expect(overlap.length).toBe(0);
 
     let callCount = 0;
-    let divergeCalls = 0;
-    // v8: 8 cards = 2 free batches of 4, then 1 independent critic call.
-    const v8Engines = [
-      "每次被围殴就亲手撕下对方一招贴在身上",
-      "每救一人就亲手把其绝活缝进自己右臂",
-      "每次挨打就当场把伤口炼成护体甲纹",
-      "每夜亲手潜入梦境偷走守梦人一门绝艺",
-      "每次赶集亲手把摊主赝品炼成真品转卖",
-      "每逢雨夜就亲手接住落雷编成雷电鞭影",
-      "每次输钱就亲手把债主的运气当场转走",
-      "每修一件破器就亲手把器魂唤醒认主",
+    let ledgerCalls = 0;
+    let deriveCalls = 0;
+    // v9: 8 cards = 2 batches x (1 ledger call + 1 derive call) + 1 critic = 5 calls.
+    const v9Engines = [
+      "每次接新委托都亲手判定情报真伪再决定接单",
+      "每次遇袭都亲手判定对方招式破绽并记入档案",
+      "每夜亲手核对档案缺口并补上新的线索来源",
+      "每次交易都亲手验货定价并留下见证记录",
+      "每次巡夜都亲手记录异变并上报换取积分",
+      "每进一城都亲手盘点情报网并更新人脉名单",
+      "每次谈判都亲手算清对手底牌再开出价码",
+      "每逢集会都亲手维持人设并观察各方反应",
     ];
-    const v8Costs = [
-      "发作时失去半日记忆且境界越高越频繁",
-      "右臂会裂开血口且每次缝合都加深一寸",
-      "甲纹会反噬心脉且连战必定触发加重",
-      "梦中会被守梦人追杀且越潜越深入骨",
-      "赝品会当场炸开伤手且越炼越难收场",
-      "落雷会麻痹双腿且雨季越长越难恢复",
-      "运气转走后自己会连输三日且越赢越惨",
-      "器魂醒来会索要一滴心血且越强越多",
+    const v9Costs = [
+      "判定错一次就被行会记失信且席位降一级",
+      "误记一条档案会被对手利用反咬一口",
+      "补线索要占用整夜且暴露住址给对手",
+      "留记录就等于把交易把柄交到行会手里",
+      "上报异变会引来组织收编谈判失去自由",
+      "盘点人脉会惊动线人导致情报渠道断裂",
+      "算错底牌会赔上全部保证金与声望",
+      "人设破功一次就会失去当众发言的资格",
     ];
     const mockServer = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
@@ -889,10 +890,30 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       callCount += 1;
       const bodyText = Buffer.concat(chunks).toString("utf-8");
       const isCritic = bodyText.includes("独立筛稿责编");
+      const isLedger = bodyText.includes("账本六项");
       let content: string;
-      if (!isCritic) {
-        const batchNo = divergeCalls;
-        divergeCalls += 1;
+      if (isLedger) {
+        const batchNo = ledgerCalls;
+        ledgerCalls += 1;
+        content = JSON.stringify({
+          ledgers: Array.from({ length: 4 }, (_, localIdx) => {
+            const g = batchNo * 4 + localIdx;
+            return {
+              index: localIdx,
+              genre: "玄幻脑洞",
+              worldOrder: `第${g}号世界靠份额分配灵核，散修只能猎杀同类上位流通`,
+              boon: `保底得到第${g}号承包席位与入门资格人人可用`,
+              bane: `每次使用都被记录在案且上限永远锁在低位受限`,
+              witness: `坊市直播弹幕与围观人群`,
+              assetLedger: `第${g}号情报档案库只增不减可兑换线索`,
+              opponentInterest: `坊市行会想收编这份档案再向各方抽成渔利`,
+              seat: `新登记的外来承包商`,
+            };
+          }),
+        });
+      } else if (!isCritic) {
+        const batchNo = deriveCalls;
+        deriveCalls += 1;
         content = JSON.stringify({
           sparks: Array.from({ length: 4 }, (_, localIdx) => {
             const g = batchNo * 4 + localIdx;
@@ -900,15 +921,15 @@ describe("@novelos/core multi-model config & spark seeds", () => {
               index: localIdx,
               hookLabel: g === 0 ? "老梗倒计时" : `新画面${g}`,
               genre: "玄幻脑洞",
-              flavor: g % 2 === 0 ? "爽点直给" : "悬疑探秘",
-              engine: v8Engines[g]!,
-              cost: v8Costs[g]!,
-              escalationAxis: `第${g}号从寨子打进王朝边军再下禁区遗迹闯关`,
+              flavor: g % 2 === 0 ? "爽点直给" : "悬疑探谜",
+              engine: v9Engines[g]!,
+              cost: v9Costs[g]!,
+              escalationAxis: `第${g}号从个人接单升级到行会收编再到跨坊市博弈`,
               spark:
                 g === 0
                   ? "头顶突然飘出寿命倒计时，还欠费五十年根本活不了。"
                   : `一段完全新鲜的第${g}号反常画面，留白钩住想象力。`,
-              firstAction: `第${g}天主角当场亲手试探出第一笔好处。`,
+              firstAction: `第${g}天主角当场亲手判定第一笔委托真伪。`,
             };
           }),
         });
@@ -926,7 +947,7 @@ describe("@novelos/core multi-model config & spark seeds", () => {
             qRegen: idx !== 0,
             qCost: true,
             qScale: true,
-            evidence: v8Engines[idx]!.slice(0, 10),
+            evidence: v9Engines[idx]!.slice(0, 10),
             verdict: idx === 0 ? "陈年倒计时老梗，毙掉" : idx === 1 ? "画面很炸" : "四问全过，留着",
           })),
         });
@@ -970,9 +991,11 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       const gated = res.killed.find((k) => k.hookLabel === "新画面1");
       expect(gated?.freshnessScore).toBeLessThanOrEqual(5);
       expect(gated?.verdict).toContain("Q1主角不主动");
-      expect(gated?.engine).toContain("缝进");
-      expect(res.fresh[0]?.escalationAxis).toContain("禁区");
-      expect(callCount).toBe(3);
+      expect(gated?.engine).toContain("判定");
+      expect(res.fresh[0]?.escalationAxis).toContain("行会收编"); // mock escalation carried through
+      // v9: 2 ledger + 2 derive + 1 critic = 5 calls; ledger fields ride on every kept card
+      expect(callCount).toBe(5);
+      expect(res.fresh.every((f) => f.boon.length > 0 && f.witness.length > 0 && f.assetLedger.length > 0)).toBe(true);
       expect(res.fresh.every((f) => typeof f.noveltyScore === "number" && typeof f.longevityScore === "number")).toBe(true);
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));

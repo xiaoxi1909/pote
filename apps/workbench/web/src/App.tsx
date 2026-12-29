@@ -180,6 +180,13 @@ export function App() {
       brainholeType?: string;
       anchor: string;
       twist: string;
+      worldOrder?: string;
+      boon?: string;
+      bane?: string;
+      witness?: string;
+      assetLedger?: string;
+      opponentInterest?: string;
+      seat?: string;
       freshnessScore: number;
       noveltyScore?: number;
       longevityScore?: number;
@@ -199,6 +206,13 @@ export function App() {
       brainholeType?: string;
       anchor: string;
       twist: string;
+      worldOrder?: string;
+      boon?: string;
+      bane?: string;
+      witness?: string;
+      assetLedger?: string;
+      opponentInterest?: string;
+      seat?: string;
       freshnessScore: number;
       noveltyScore?: number;
       longevityScore?: number;
@@ -218,8 +232,8 @@ export function App() {
     try { return JSON.parse(localStorage.getItem("novelos.wildDisliked.v1") ?? "[]") as string[]; } catch { return []; }
   });
   const [hiddenWildIds, setHiddenWildIds] = useState<string[]>([]);
-  const rememberWildExample = (kind: "liked" | "disliked", w: { hookLabel: string; spark: string; engine?: string }) => {
-    const line = `${w.hookLabel}：${w.spark}${w.engine ? `（引擎：${w.engine.slice(0, 40)}）` : ""}`;
+  const rememberWildExample = (kind: "liked" | "disliked", w: { hookLabel: string; spark: string; engine?: string; boon?: string; bane?: string }) => {
+    const line = `${w.hookLabel}：${w.spark}${w.boon ? `（双面：${w.boon.slice(0, 26)}／${(w.bane ?? "").slice(0, 26)}）` : ""}${w.engine ? `（引擎：${w.engine.slice(0, 40)}）` : ""}`;
     if (kind === "liked") {
       setWildLiked((prev) => {
         const next = [...prev.filter((x) => x !== line), line].slice(-12);
@@ -643,7 +657,7 @@ export function App() {
       return;
     }
     if (directMode) {
-      showToast("野火种盲盒（两段式毒舌毙老梗）目前需走本地服务模式（关闭右上角浏览器直连）", "error");
+      showToast("野火种盲盒（账本优先三段式）目前需走本地服务模式（关闭右上角浏览器直连）", "error");
       return;
     }
     setWildBusy(true);
@@ -676,7 +690,7 @@ export function App() {
         ...res.killed.map((x) => x.anchor),
       ]);
       showToast(
-        `自由生成 ${res.fresh.length + res.killed.length} 条火种 → 独立责编已毙掉 ${res.killed.length} 条，留下 ${res.fresh.length} 条${wildLiked.length || wildDisliked.length ? "（已结合你的历史品味）" : ""}！`,
+        `世界账本优先生成 ${res.fresh.length + res.killed.length} 条火种 → 独立责编已毙掉 ${res.killed.length} 条，留下 ${res.fresh.length} 条${wildLiked.length || wildDisliked.length ? "（已结合你的历史品味）" : ""}！`,
         "ok",
       );
     } catch (err) {
@@ -1621,6 +1635,16 @@ export function App() {
                           {typeof w.longevityScore === "number" ? ` · 长线 ${w.longevityScore}` : ""}
                           {wildLiked.length + wildDisliked.length > 0 ? ` · 历史尺子：在学（选中 ${wildLiked.length} / 毙掉 ${wildDisliked.length}）` : ""}
                         </div>
+                        {w.boon && (
+                          <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>
+                            世界：{w.worldOrder}｜双面：{w.boon}／{w.bane}
+                          </div>
+                        )}
+                        {w.witness && (
+                          <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>
+                            见证者：{w.witness}｜资产总账：{w.assetLedger}｜对手：{w.opponentInterest}
+                          </div>
+                        )}
                         <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>
                           责编短评：{w.verdict}
                         </div>

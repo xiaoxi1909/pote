@@ -3,16 +3,16 @@ import { z } from "zod";
 import { callStructured, isProviderConfigured, type ModelProvider } from "./ai.js";
 
 // ---------------------------------------------------------------------------
-// Wild Spark Blind-Box v8 ("野火种盲盒 · 自由生成 × 历史当尺子 × 独立判卷").
-// v7 put an engine-first gate on top of the old slot-machine; v8 removes the
-// slot machine itself (pre-assigned emotion×mode×motif triples forced
-// glue-word mashups) in favor of: small free-form batches -> fingerprint
-// dedupe -> independent critic (no kill quota) with the 100-chapter Q1-Q4
-// mechanical gate retained. Author liked/disliked history is fed back as
-// few-shot examples so taste is learned, not hard-coded. Taxonomy constants
-// above stay exported for UI chips/genre guides only; rollWildCollisions is
-// deprecated (kept for compatibility/tests, generation no longer calls it).
-//
+// Wild Spark Blind-Box v9 ("野火种盲盒 · 世界账本优先").
+// Diagnosis (12-book teardown): benchmark premises are RELATIONSHIP designs
+// (protagonist seat x world rule x witness), costs denominated in identity /
+// secrets / opportunity — never body parts. v8 cards inverted this: a
+// grotesque body-craft object first, world bolted on. v9 freezes a six-field
+// world ledger BEFORE any card exists (world order runs without protagonist,
+// double-sided rule, witness, monotonically-growing asset ledger, opponent
+// self-interest, protagonist seat), then derives cards from the ledger, then
+// an independent critic audits ledger coherence + the 100-chapter Q1-Q4 gate.
+// Taxonomy constants stay exported for UI genre guides / soft preferences only.//
 // Synthesized from real serialized benchmark novels:
 //   - 《大荒修仙，一天获得一年修为》 (直给爽感 · 6万在读)
 //   - 《武道通神：功法必生神级词条》 (繁殖型外挂 + 情感债 · 连载5.7万在读)
@@ -279,6 +279,14 @@ export interface WildSpark {
   cost: string;
   /** v7 升级轴：至少两级的新地图/新层级 */
   escalationAxis: string;
+  /** v9 世界账本六项（先于卡面冻结） */
+  worldOrder: string;
+  boon: string;
+  bane: string;
+  witness: string;
+  assetLedger: string;
+  opponentInterest: string;
+  seat: string;
   /** v8 独立维度分：新鲜度（画面新意） */
   noveltyScore: number;
   /** v8 独立维度分：长线耐写（机制滚雪球能力） */
@@ -387,6 +395,24 @@ export function rollWildCollisions(
   return out;
 }
 
+const LedgerBatchSchema = z.object({
+  ledgers: z
+    .array(
+      z.object({
+        index: z.number().int().min(0),
+        genre: z.string().min(1).max(20),
+        worldOrder: z.string().min(12).max(120),
+        boon: z.string().min(8).max(90),
+        bane: z.string().min(8).max(90),
+        witness: z.string().min(4).max(70),
+        assetLedger: z.string().min(4).max(70),
+        opponentInterest: z.string().min(8).max(100),
+        seat: z.string().min(4).max(70),
+      }),
+    )
+    .min(1),
+});
+
 const RawSparkBatchSchema = z.object({
   sparks: z
     .array(
@@ -395,11 +421,11 @@ const RawSparkBatchSchema = z.object({
         hookLabel: z.string().min(1).max(20),
         genre: z.string().min(1).max(20),
         flavor: z.string().min(1).max(14),
-        engine: z.string().min(8).max(64),
-        cost: z.string().min(8).max(64),
-        escalationAxis: z.string().min(8).max(64),
+        engine: z.string().min(8).max(72),
+        cost: z.string().min(8).max(72),
+        escalationAxis: z.string().min(8).max(80),
         spark: z.string().min(20).max(140),
-        firstAction: z.string().min(1).max(60),
+        firstAction: z.string().min(1).max(70),
       }),
     )
     .min(1),
@@ -425,37 +451,59 @@ const CriticBatchSchema = z.object({
     .min(1),
 });
 
-// v8 单层发散 prompt：只留引擎标准（带正反例）+ 赛道边界 + 作者历史示例。
-// 旧「五大黄金结构」与旧切口定义已整层删除——它们与引擎标准互相打架，
-// 且每批强制注入同一套模板只会批量生产同一句法指纹。
-const DIVERGE_SYSTEM_V8 = `你是资深连载网文主笔，为作者自由创作本批火种（不是填表：不要为了凑某个标签硬拼设定）。
-【每条卡必须站得住的东西】
-- \`engine\`：主角每章亲手执行、亲手冒险的动作循环（动词开头）。好例：「每次替人挡下一劫，就把劫痕亲手缝进自己左臂——劫痕越满修为越强，满臂之日会被天道整段回收」（主角亲手做、麻烦自再生、代价看得见）。坏例：「能看见神龛欠账，夜里神明替他打工还债」——主角是观众，活别人干了，这类直接换写法重写，不要交出来。
-- \`cost\`：代价必须和机制绑死：什么时候触发、失去什么看得见的东西、随升级怎么变重。好例：「缝劫痕时先失去半日记忆，境界越高被回收的整段记忆越长」。坏例：「背因果债/身上留印」——空话，不合格。
-- \`escalationAxis\`：升级必须是因果链条（能力/身份变了才进得去新地方），不是地名清单。写清"因为主角变成了X，所以能进Y、被W盯上"。
-- \`spark\`：把上面三样压缩成一句能直接当书名的卖点（必须看得出主角亲手做什么、代价是什么、往哪升级）。
-- \`firstAction\`：第 1 章引爆瞬间，主角亲手做的第一个动作，必须有肉疼压迫（被逼/被卡/将失去什么），禁止纯偷占便宜式开局。
-【硬规则】
-1. 主角是干活的人，不是观众、不是发包方、不是等别人替他打工的老板；委派型外挂必须同时写清主角本人每章亲手付的动作和风险。
-2. 幕后操盘可以有，但本人在局内也要亲手付代价和风险，且埋线动机须交代「被迫」或「对手该死」。
-3. 句式别复读：不要每条都「越X越Y」、不要每条都「我在……却……」；本批多种句法轮换。
-4. 严守 USER 给的赛道边界与时代质感（不串赛道、不用错时代词、不重复同一种亲属/背景设定）。
-【作者的尺子】USER 里若有「作者亲手选中的卡」，学它们引擎的成色（写法可学、内容不可抄）；若有「作者亲手毙掉的卡」，避开它们的问题（尤其句式和毛病），不要学其句式。
-返回严格 JSON：{"sparks":[{"index":0,"hookLabel":"3-7字短标签","genre":"所属赛道（填 USER 赛道清单之一）","flavor":"气质标签（偏爽点/偏悬疑/偏日常/偏燃等自选，≤10字）","engine":"主角亲手动作循环","cost":"触发+损失+变重","escalationAxis":"因果升级链条","spark":"24-62字卖点","firstAction":"12-28字第1章引爆"}]}。`;
+// v9 第一段：世界账本。灵感的单位是关系设计（席位×双面规则×见证者），
+// 不是血肉道具。账本六项全部脱离主角自洽，冻结后才允许派生卡面。
+const LEDGER_SYSTEM_V9 = `你是资深连载作者，先设计「世界账本」再谈主角。每条账本必须脱离主角自转：主角不存在，这个世界照样运转、照样追逐利益。
+【账本六项】
+- 「worldOrder」世界订单：一句话写清脱离主角的运转逻辑——谁在追逐什么资源或权力、靠什么规则分配、倒霉的是谁。要具体到势力与利益，不许空泛的「弱肉强食」。
+- 「boon / bane」双面规则：同一条外挂规则的两面，必须咬合在同一次使用上。好消息面是主角被规则保底得到的东西（位置、资格、力量）；坏消息面是同一规则的限制（上限锁死、破功条件、暴露风险、机会成本）。不许写成互不相干的优缺点清单。
+- 「witness」见证者：谁在场观看、放大、误读主角的每次操作（直播弹幕、制度机器、群众投票、宿敌组织、当地习俗……）。必须具体到一个社会实体，不许写「追兵」。
+- 「assetLedger」资产总账：只增不减的资产名（词条库、情报网、声望、信徒、档案、人脉、星数……），必须能被主角调动并兑换出新选择。禁止用伤害、裂痕、倒计时这类递减向死账充当总账。
+- 「opponentInterest」对手利益：主要对手势力自己的利益逻辑——他们想收什么、怕什么、为什么暂时容忍或利用主角。没有利益逻辑的对手只是假人。
+- 「seat」主角席位：主角被这个秩序定位成什么（新人、承包商、通缉者、吉祥物、活档案、守夜人……），与秩序的摩擦点在哪。
+【结构模式】选用或组合，内容必须全新，不得复刻已发表作品的现成设定（轮回保送、系统抹杀等）：
+模式一 上下限双锁：保底得到顶级位置，但同一规则锁死上限。
+模式二 行为条件：力量只在做出特定姿势或选择时生效，破功即失，环境持续逼他破功。
+模式三 取舍架构：每次使用规则必须多选一，放弃的选项折成另一种资产。
+模式四 条件触发：力量绑定天气、场合或身份时段，错时就得藏着演。
+模式五 制度接盘：每次使用都引来组织收编与放大，个人麻烦升级成势力博弈。
+【禁令】
+- 禁止以身体改造、器官付出、血肉计价作为规则核心（身体当钱包是废模板）。
+- 禁止只有主角一人的世界；禁止对手只是「追兵已破门」式工具人。
+- 禁止把升级写成地名清单。
+- 严守 USER 给的赛道边界与时代质感，不得串赛道。
+【作者的尺子】USER 里若有作者亲手选中的卡，学它们账本的成色（结构可学、内容不可抄）；若有作者亲手毙掉的卡，避开它们的毛病（尤其身体钱包模板）。
+返回严格 JSON：{"ledgers":[{"index":0,"genre":"所属赛道（USER清单之一）","worldOrder":"……","boon":"……","bane":"……","witness":"……","assetLedger":"……","opponentInterest":"……","seat":"……"}]}。`;
 
-const CRITIC_SYSTEM_V8 = `你是独立筛稿责编，和作者不是同一个人，不替作者圆场；本批没有必须毙掉的配额，杀多少由卡本身决定。
-【先做 100 章拷问（逐条判定布尔，再打分）】
-- \`qActive\`：\`engine\` 是否主角每章亲手执行、亲手冒险？只负责看着/收香/数钱/让徒弟或神明代劳 → false。
-- \`qRegen\`：机制是否每次使用就自动吐出下一个麻烦/新目标？一次性机关、一个梗玩一本书、卖货数钱循环 → false。
-- \`qCost\`：\`cost\` 是否同时有触发条件 + 可见损失 + 随升级变重？只有「背债/留印/变重」空话 → false。
-- \`qScale\`：\`escalationAxis\` 是否是因果链条且至少两级质变？只有地名清单或「越来越强」→ false。
-四问任一 false：\`killed=true\` 且 \`freshnessScore ≤ 5\`（代码会机械执行，你给高了也会被打回）。
-【再判三件事】
-1. 新意：和市面常见套路比，规则/切口/限制有无真微创新（\`noveltyScore\`）；
-2. 长线：机制滚到 50、100 章时还有没有新花样（\`longevityScore\`）；
-3. 硬伤必毙：陈年复印机梗、强力胶拼贴（两个不搭的词硬粘）、赛道串味/现代词出戏、假动机口嗨（喊送死喊亏钱却零代价）、道德爽点错位（拿无辜者当实验品/试药还以此为爽）。
-【打分】\`freshnessScore\`=可用性总分（能不能扩成 100 万字）：四问全过且扛追问 8–10；四问全过但一问勉强 6–7；任一问 false 或硬伤必毙 1–5。
-每条必须给 \`evidence\`：从该卡 \`engine\`/\`cost\`/\`spark\` 里摘一句 ≤20 字的原文片段作证据，verdict 里点明问题（如「Q1主角旁观：『夜里神明替他打工』」）。
+// v9 第二段：从冻结账本派生卡面。主角动作以脑力/社交/经营动词为主。
+const DERIVE_SYSTEM_V9 = `你是资深连载主笔。现在按给定的「世界账本」派生火种卡：账本是已冻结的设计，卡必须从账本里长出来，不许另起炉灶发明新机制。
+【派生规则】
+- 「engine」主角每章亲手执行的操作循环。优先脑力/社交/经营类动词：选择取舍、维持人设、适应学习、调动资产、分发资源、提前布局、应付见证者与对手。把双面规则实际操作起来：好消息面怎么用、坏消息面怎么咬，都要在引擎里看得见。禁止默认套路「把某物缝进/刻进/压进身体」；身体动作只有账本世界订单明确允许且不可替代时才可采用。
+- 「cost」代价取自账本的坏消息面，按章内咬人的方式写清：什么时候触发、失去什么（身份、秘密、机会、人设纪律、时间、暴露风险）、随资产扩大如何变重。空话不合格。
+- 「escalationAxis」升级 = 世界反应强度递增（个人麻烦→组织介入→制度收编→势力博弈），叠加资产总账扩大后解锁的新选择；必须与对手利益咬合，禁止地名清单。
+- 「spark」一句话卖点，必须同时看得出主角席位、双面规则和对手利益，不许只剩一个猎奇画面。
+- 「firstAction」第 1 章死局或错位瞬间，主角亲手的第一步，并且当场要有见证者反应（围观、误读或制度记录）；要有肉疼压迫，禁止纯偷占便宜开局。
+- 「hookLabel」3-7 字短标签；「flavor」气质标签自选（≤10字）；「genre」沿用账本的赛道。
+【硬规则】
+1. 主角是操作规则的人，不是观众；允许借力，但每次借力他本人必须亲手付判断、动作或风险。
+2. 句式别复读：不要每条都「越X越Y」、不要每条都「我在……却……」。
+3. 严守账本，不得在派生时偷换世界观；账本没写的东西不要乱加新势力。
+返回严格 JSON：{"sparks":[{"index":0,"hookLabel":"……","genre":"……","flavor":"……","engine":"……","cost":"……","escalationAxis":"……","spark":"……","firstAction":"……"}]}，index 与账本一一对应。`;
+
+// v9 第三段：独立责编先审账本自洽，再过 100 章拷问。无杀卡配额。
+const CRITIC_SYSTEM_V9 = `你是独立筛稿责编，和作者不是同一个人，不替作者圆场；本批没有必须毙掉的配额，杀多少由卡本身决定。每条卡附带其世界账本，先审账本，再审卡面。
+【第一审：账本自洽】
+逐条追问：世界订单是否脱离主角自转（主角消失，世界还运转吗）？双面规则是否同一规则的两面、咬合在同一次使用上吗？见证者是否具体到社会实体？资产总账是否只增不减、且能调动出新选择？对手是否有自己的利益逻辑与容忍理由？
+任意两项答不上来：killed=true 且 longevityScore ≤ 5。
+【第二审：100 章拷问】
+- 「qActive」：引擎是否主角每章亲手判断、执行、冒险？只看着、收香、让别人代劳 → false。
+- 「qRegen」：机制是否每次使用就自动吐出下一个麻烦或新目标（世界反应、对手跟进、资产解锁新选项）？一次性机关 → false。
+- 「qCost」：代价是否取自坏消息面、按章咬人（触发 + 可见损失 + 随资产扩大变重）？只有空话 → false。身份、秘密、机会成本、暴露风险、人设纪律都可作可见损失，不必见血。
+- 「qScale」：升级轴是否是世界反应强度递增的因果链且至少两级？只有地名清单 → false。
+四问任一 false：killed=true 且 freshnessScore ≤ 5（代码机械执行）。
+【硬伤必毙】身体当钱包模板（以器官、血肉计价且账本无世界锚点）；对手只是追兵工具人；只有主角一人的世界；递减向死账冒充总账；陈年复印机梗；强力胶拼贴；赛道串味或时代词出戏；假动机口嗨；道德爽点错位。
+【打分】「freshnessScore」=可用性总分：四问全过且账本自洽、扛追问 8–10；四问全过但账本一处虚 6–7；任一问 false、账本两项答不上来或硬伤必毙 1–5。新意看规则关系，长线看资产繁殖与对手跟进。
+每条必须给「evidence」：从该卡引擎、代价、卖点或账本坏消息面里摘一句 ≤20 字的原文片段作证据。
 返回严格 JSON：{"reviews":[{"index":0,"freshnessScore":7,"noveltyScore":8,"longevityScore":6,"killed":false,"qActive":true,"qRegen":true,"qCost":true,"qScale":true,"evidence":"原文片段","verdict":"一句话毒舌短评"}]}。`;
 
 function fingerprintBigrams(text: string): Set<string> {
@@ -480,9 +528,19 @@ export function wildSparkSimilarity(
   return inter / (ga.size + gb.size - inter);
 }
 
-interface FreeSpark {
-  hookLabel: string;
+interface LedgerItem {
   genre: string;
+  worldOrder: string;
+  boon: string;
+  bane: string;
+  witness: string;
+  assetLedger: string;
+  opponentInterest: string;
+  seat: string;
+}
+
+interface FreeSpark extends LedgerItem {
+  hookLabel: string;
   flavor: string;
   engine: string;
   cost: string;
@@ -497,9 +555,9 @@ export async function generateWildSparks(
     genres: string[];
     count?: number;
     avoidAnchors?: string[];
-    /** @deprecated v8 ignores pre-assigned emotion/mode slots; kept for API compat (UI folds them into moodHint). */
+    /** @deprecated v9 ignores pre-assigned emotion/mode slots; kept for API compat (UI folds them into moodHint). */
     emotionKeys?: string[];
-    /** @deprecated v8 ignores pre-assigned emotion/mode slots; kept for API compat. */
+    /** @deprecated v9 ignores pre-assigned emotion/mode slots; kept for API compat. */
     brainholeModes?: string[];
     moodHint?: string;
     /** Author-approved cards (few-shot positives), most recent last. */
@@ -530,14 +588,15 @@ export async function generateWildSparks(
 
   const likedBlock =
     options.likedExamples && options.likedExamples.length > 0
-      ? `\n【作者亲手选中的卡（学其引擎成色，不抄内容）】\n${options.likedExamples.slice(-3).map((x) => `- ${x.slice(0, 140)}`).join("\n")}`
+      ? `\n【作者亲手选中的卡（学其账本成色，不抄内容）】\n${options.likedExamples.slice(-3).map((x) => `- ${x.slice(0, 160)}`).join("\n")}`
       : "";
   const dislikedBlock =
     options.dislikedExamples && options.dislikedExamples.length > 0
-      ? `\n【作者亲手毙掉的卡（避开这些毛病，别学其句式）】\n${options.dislikedExamples.slice(-3).map((x) => `- ${x.slice(0, 140)}`).join("\n")}`
+      ? `\n【作者亲手毙掉的卡（避开这些毛病）】\n${options.dislikedExamples.slice(-3).map((x) => `- ${x.slice(0, 160)}`).join("\n")}`
       : "";
+  const moodBlock = options.moodHint?.trim() ? `\n【作者口味提示】${options.moodHint.trim()}` : "";
 
-  // Small free-form batches; each batch sees what previous batches wrote.
+  // v9 三段式：账本冻结 -> 派生卡面（小批循环，批间喂已用世界防撞型）-> 独立责编。
   const batchSize = 4;
   const batches = Math.ceil(count / batchSize);
   const collected: FreeSpark[] = [];
@@ -548,31 +607,71 @@ export async function generateWildSparks(
     if (n <= 0) break;
     const avoidBlock =
       avoidAngles.length > 0
-        ? `\n【本轮已写过的角度（不要撞型、不要换词复读）】\n${avoidAngles.slice(-18).map((x) => `- ${x.slice(0, 60)}`).join("\n")}`
+        ? `\n【本轮已用过的世界与角度（不要撞型、不要换词复读）】\n${avoidAngles.slice(-18).map((x) => `- ${x.slice(0, 70)}`).join("\n")}`
         : "";
-    const userPrompt = [
+
+    // ① 世界账本
+    const ledgerUser = [
       `【赛道边界】\n${genreGuide}`,
       likedBlock,
       dislikedBlock,
-      options.moodHint?.trim() ? `\n【作者口味提示】${options.moodHint.trim()}` : "",
+      moodBlock,
       avoidBlock,
-      `\n请自由创作本批 ${n} 条火种（赛道在下列清单内自选、气质标签自选，不要为了凑标签硬拼设定）：${activeGenres.join("、")}。每条先立 engine/cost/escalationAxis，再压缩成 spark 并写 firstAction。`,
-      `\n返回严格 JSON：{"sparks":[...${n}条]}，index 按本批 0 起编。`,
+      `\n请设计本批 ${n} 条世界账本（赛道在下列清单内自选，不要为了凑标签硬拼设定）：${activeGenres.join("、")}。每条先立世界订单与双面规则，再定见证者、资产总账、对手利益与主角席位。`,
+      `\n返回严格 JSON：{"ledgers":[...${n}条]}，index 按本批 0 起编。`,
     ]
       .filter(Boolean)
       .join("\n");
 
-    const batchRes = await callStructured(provider, DIVERGE_SYSTEM_V8, userPrompt, RawSparkBatchSchema, {
-      temperature: 0.95,
+    const ledgerRes = await callStructured(provider, LEDGER_SYSTEM_V9, ledgerUser, LedgerBatchSchema, {
+      temperature: 0.9,
       maxTokens: 8192,
       timeoutMs: 120_000,
-      label: `野火种盲盒v8 ① 自由发散（第 ${b + 1}/${batches} 批 · ${n} 条）`,
+      label: `野火种盲盒v9 ① 世界账本（第 ${b + 1}/${batches} 批 · ${n} 条）`,
     });
 
-    for (const sp of batchRes.data.sparks) {
+    const ledgers = ledgerRes.data.ledgers;
+    if (ledgers.length === 0) continue;
+    const ledgerByIdx = new Map(ledgers.map((l, i) => [l.index, { ...l, _pos: i }]));
+
+    // ② 账本派生卡面
+    const ledgerText = ledgers
+      .map((l, i) => {
+        const idx = typeof l.index === "number" ? l.index : i;
+        return `[${idx}]（${l.genre}）世界订单：${l.worldOrder} ｜ 保底面：${l.boon} ｜ 代价面：${l.bane} ｜ 见证者：${l.witness} ｜ 资产总账：${l.assetLedger} ｜ 对手利益：${l.opponentInterest} ｜ 主角席位：${l.seat}`;
+      })
+      .join("\n");
+    const deriveUser = [
+      `【本批冻结账本】（逐条派生，index 一一对应）\n${ledgerText}`,
+      likedBlock,
+      dislikedBlock,
+      moodBlock,
+      `\n请按账本派生 ${ledgers.length} 条火种卡：引擎取自双面规则的操作循环，代价取自代价面，升级轴写世界反应强度递增，首章动作带见证者反应。`,
+      `\n返回严格 JSON：{"sparks":[...]}，index 与账本一致。`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const deriveRes = await callStructured(provider, DERIVE_SYSTEM_V9, deriveUser, RawSparkBatchSchema, {
+      temperature: 0.85,
+      maxTokens: 8192,
+      timeoutMs: 120_000,
+      label: `野火种盲盒v9 ② 账本派生卡面（第 ${b + 1}/${batches} 批）`,
+    });
+
+    for (const sp of deriveRes.data.sparks) {
+      const led = ledgerByIdx.get(sp.index) ?? ledgerByIdx.get(sp.index - 0) ?? ledgers[0];
+      if (!led) continue;
       const item: FreeSpark = {
+        genre: led.genre || sp.genre.trim() || activeGenres[0]!,
+        worldOrder: led.worldOrder,
+        boon: led.boon,
+        bane: led.bane,
+        witness: led.witness,
+        assetLedger: led.assetLedger,
+        opponentInterest: led.opponentInterest,
+        seat: led.seat,
         hookLabel: sp.hookLabel.trim(),
-        genre: sp.genre.trim() || activeGenres[0]!,
         flavor: sp.flavor.trim(),
         engine: sp.engine.trim(),
         cost: sp.cost.trim(),
@@ -581,12 +680,12 @@ export async function generateWildSparks(
         firstAction: sp.firstAction.trim(),
       };
       collected.push(item);
-      avoidAngles.push(`${item.hookLabel}：${item.engine.slice(0, 36)}`);
+      avoidAngles.push(`${item.hookLabel}（${item.worldOrder.slice(0, 26)}）：${item.engine.slice(0, 28)}`);
     }
   }
 
   if (collected.length === 0) {
-    throw new Error("本轮发散未返回有效火种，请重试");
+    throw new Error("本轮账本派生未返回有效火种，请重试");
   }
 
   // Fingerprint dedupe across batches (deterministic, zero AI).
@@ -605,6 +704,13 @@ export async function generateWildSparks(
         brainholeType: "",
         anchor: item.hookLabel,
         twist: "",
+        worldOrder: item.worldOrder,
+        boon: item.boon,
+        bane: item.bane,
+        witness: item.witness,
+        assetLedger: item.assetLedger,
+        opponentInterest: item.opponentInterest,
+        seat: item.seat,
         freshnessScore: 4,
         noveltyScore: 4,
         longevityScore: 3,
@@ -620,11 +726,11 @@ export async function generateWildSparks(
   }
 
   const criticPrompt = [
-    `以下是刚生成的 ${deduped.length} 条火种。请先做 100 章四问，再按维度打分；没有配额，别为了凑数乱杀或放水：`,
+    `以下是刚生成的 ${deduped.length} 条火种（每条附其冻结账本）。请先审账本自洽，再做 100 章四问，最后按维度打分；没有配额：`,
     deduped
       .map(
         (a, i) =>
-          `[${i}]（${a.genre} · ${a.flavor}）${a.hookLabel}：${a.spark} ｜ 引擎：${a.engine} ｜ 代价：${a.cost} ｜ 升级轴：${a.escalationAxis} ｜ 第1天动作：${a.firstAction}`,
+          `[${i}]（${a.genre} · ${a.flavor}）${a.hookLabel}：${a.spark} ｜ 世界：${a.worldOrder} ｜ 双面：${a.boon}／${a.bane} ｜ 见证者：${a.witness} ｜ 资产：${a.assetLedger} ｜ 对手：${a.opponentInterest} ｜ 席位：${a.seat} ｜ 引擎：${a.engine} ｜ 代价：${a.cost} ｜ 升级轴：${a.escalationAxis} ｜ 第1章：${a.firstAction}`,
       )
       .join("\n"),
     `\n请按 index 逐条返回严格 JSON：{"reviews":[...]}。`,
@@ -632,14 +738,14 @@ export async function generateWildSparks(
 
   const criticRes = await callStructured(
     criticProvider,
-    CRITIC_SYSTEM_V8,
+    CRITIC_SYSTEM_V9,
     criticPrompt,
     CriticBatchSchema,
     {
       temperature: 0.15,
       maxTokens: 8192,
       timeoutMs: 120_000,
-      label: `野火种盲盒v8 ② 独立责编筛稿（${deduped.length}条 · 无配额）`,
+      label: `野火种盲盒v9 ③ 独立责编筛稿（先审账本 · ${deduped.length}条 · 无配额）`,
     },
   );
 
@@ -670,6 +776,13 @@ export async function generateWildSparks(
       brainholeType: "",
       anchor: a.hookLabel,
       twist: "",
+      worldOrder: a.worldOrder,
+      boon: a.boon,
+      bane: a.bane,
+      witness: a.witness,
+      assetLedger: a.assetLedger,
+      opponentInterest: a.opponentInterest,
+      seat: a.seat,
       freshnessScore: score,
       noveltyScore: rev?.noveltyScore ?? score,
       longevityScore: rev?.longevityScore ?? score,
