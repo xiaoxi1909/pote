@@ -639,6 +639,75 @@ export function extractJsonBlock(raw: string): string {
   return raw.trim();
 }
 
+/**
+ * Salvage truncated JSON (model output cut off mid-array / mid-object).
+ * Preferred: keep only COMPLETE array elements (drop the half-written tail
+ * element). Fallback: bracket-close repair. Returns null when nothing usable.
+ * Callers must still schema-validate the result.
+ */
+export function salvageTruncatedJson(raw: string): unknown | null {
+  const salvaged = salvageArrayElements(raw);
+  if (salvaged !== null) return salvaged;
+  const start = raw.indexOf("{");
+  if (start === -1) return null;
+  let text = raw.slice(start);
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (const ch of text) {
+    if (escaped) { escaped = false; continue; }
+    if (ch === "\\" && inString) { escaped = true; continue; }
+    if (ch === '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (ch === "{" || ch === "[") stack.push(ch);
+    else if (ch === "}" || ch === "]") {
+      const open = stack[stack.length - 1];
+      if ((ch === "}" && open === "{") || (ch === "]" && open === "[")) stack.pop();
+    }
+  }
+  if (inString) text += '"';
+  text = text.trimEnd();
+  if (text.endsWith(",")) text = text.slice(0, -1);
+  while (stack.length > 0) {
+    const open = stack.pop();
+    text += open === "{" ? "}" : "]";
+  }
+  try { return JSON.parse(text) as unknown; } catch { /* try comma fix below */ }
+  try { return JSON.parse(text.replace(/,\s*([}\]])/g, "$1")) as unknown; } catch { return null; }
+}
+
+function salvageArrayElements(raw: string): unknown | null {
+  const arrStart = raw.indexOf("[");
+  if (arrStart === -1) return null;
+  const keyMatch = raw.slice(0, arrStart).match(/"([^"]+)"\s*:\s*$/);
+  const elements: unknown[] = [];
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let elemStart = -1;
+  for (let i = arrStart; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (escaped) { escaped = false; continue; }
+    if (ch === "\\" && inString) { escaped = true; continue; }
+    if (ch === '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (ch === "{" || ch === "[") {
+      if (depth === 1 && elemStart === -1) elemStart = i;
+      depth++;
+    } else if (ch === "}" || ch === "]") {
+      depth--;
+      if (depth === 1 && elemStart !== -1) {
+        const slice = raw.slice(elemStart, i + 1);
+        try { elements.push(JSON.parse(slice) as unknown); } catch { /* drop malformed element */ }
+        elemStart = -1;
+      }
+      if (depth <= 0) break;
+    }
+  }
+  if (elements.length === 0) return null;
+  return keyMatch?.[1] ? { [keyMatch[1]]: elements } : elements;
+}
+
 export async function callStructured<T>(
   provider: ModelProvider,
   system: string,
@@ -683,6 +752,12 @@ export async function callStructured<T>(
     return schema.parse(parsed);
   };
 
+  const salvageAttempt = (rawText: string): T => {
+    const salvaged = salvageTruncatedJson(rawText);
+    if (salvaged === null) throw new Error("JSON 截断且无法本地修复");
+    return schema.parse(salvaged);
+  };
+
   try {
     return {
       data: parseAttempt(first.text),
@@ -691,6 +766,16 @@ export async function callStructured<T>(
       providerName: first.providerName,
     };
   } catch (firstErr) {
+    // Zero-cost local salvage first: keep complete array elements, drop the
+    // half-written tail (common when a long structured reply is truncated).
+    try {
+      return {
+        data: salvageAttempt(first.text),
+        latencyMs: first.latencyMs,
+        model: first.model,
+        providerName: first.providerName,
+      };
+    } catch { /* fall through to model repair pass */ }
     // One clean repair pass
     const retry = await callChat(
       provider,
@@ -699,17 +784,32 @@ export async function callStructured<T>(
         { role: "assistant", content: first.text },
         {
           role: "user",
-          content: `上一条输出未通过 JSON 结构校验，错误：${(firstErr as Error).message.slice(0, 400)}。\n请严格修复并只输出合法 JSON。`,
+          content: `上一条输出未通过 JSON 结构校验，错误：${(firstErr as Error).message.slice(0, 400)}。\n请严格修复并只输出合法 JSON，注意每个字符串都要正常闭合、数组元素用逗号分隔、整体以 } 结尾。`,
         },
       ],
       { ...options, temperature: 0.2, jsonMode: false },
     );
-    return {
-      data: parseAttempt(retry.text),
-      latencyMs: first.latencyMs + retry.latencyMs,
-      model: retry.model,
-      providerName: retry.providerName,
-    };
+    try {
+      return {
+        data: parseAttempt(retry.text),
+        latencyMs: first.latencyMs + retry.latencyMs,
+        model: retry.model,
+        providerName: retry.providerName,
+      };
+    } catch (retryErr) {
+      try {
+        return {
+          data: salvageAttempt(retry.text),
+          latencyMs: first.latencyMs + retry.latencyMs,
+          model: retry.model,
+          providerName: retry.providerName,
+        };
+      } catch {
+        throw new Error(
+          `模型「${provider.name}」${options.label ? `（${options.label}）` : ""}连续两次返回无法解析的 JSON（${(retryErr as Error).message.slice(0, 160)}）。通常是输出被截断或引号未转义——请稍后重试；若反复出现，请减少单次条数或换用输出更稳的模型。`,
+        );
+      }
+    }
   }
 }
 

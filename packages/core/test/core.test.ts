@@ -27,6 +27,7 @@ import {
   draftChapterTwoPass,
   extractChapterBookkeeping,
   extractJsonBlock,
+  salvageTruncatedJson,
   extractNumericLedger,
   findNounLeaks,
   formatNovelParagraphs,
@@ -224,6 +225,16 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       "https://api.deepseek.com/v1/chat/completions",
     );
     expect(extractJsonBlock('```json\n{"sparks":[]}\n```')).toBe('{"sparks":[]}');
+  });
+
+  it("salvages truncated structured JSON by keeping complete array elements", () => {
+    const truncated =
+      '{"ledgers":[{"index":0,"genre":"玄幻脑洞","worldOrder":"份额分配的世界订单描述文字"},{"index":1,"genre":"玄幻脑洞","worldOrder":"另一个完整世界订单描述文字"},{"index":2,"genre":"玄';
+    const salvaged = salvageTruncatedJson(truncated) as { ledgers: Array<{ index: number }> };
+    expect(salvaged.ledgers).toHaveLength(2);
+    expect(salvaged.ledgers.map((x) => x.index)).toEqual([0, 1]);
+    expect(salvageTruncatedJson('{"a":{"b":[1,2,3')).toEqual({ a: { b: [1, 2, 3] } });
+    expect(salvageTruncatedJson("根本不是JSON")).toBeNull();
   });
 
   it("rolls orthogonal hard seeds while respecting locked seeds", () => {
