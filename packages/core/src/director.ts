@@ -23,6 +23,10 @@ export interface ChapterDirection {
   hook: string;
   beats: string[];
   promiseHint: string;
+  /** 3 章小闭环节点（点火/首口兑现/见证放大/切新场/第30章拐点/常规推进）— 12 本热书实证 */
+  loopNode: string;
+  /** 本章主打的段评互动引擎（谋略推演/造梗外号/伏笔猜谜/国民痛点梗回收）— 27,575 条段评实证 */
+  engagementEngine: string;
 }
 
 export interface DirectorContextBundle {
@@ -45,6 +49,8 @@ export interface TwoPassDraftResult {
   wordCount: number;
   providerName: string;
   model: string;
+  /** 确定性工艺体检（段落中位/句均/短句占比/对话占比/套词密度 + 预警） */
+  craft: ChapterCraftReport;
 }
 
 export interface RewriteSelectionResult {
@@ -74,6 +80,8 @@ const DirectionsSchema = z.object({
         hook: z.string().trim().min(1),
         beats: z.array(z.string().trim().min(1)).min(3).max(5),
         promiseHint: z.string().default(""),
+        loopNode: z.string().trim().max(60).default(""),
+        engagementEngine: z.string().trim().max(80).default(""),
       }),
     )
     .min(3)
@@ -106,6 +114,37 @@ const BookkeepSchema = z.object({
     .default([]),
 });
 
+// ---------------------------------------------------------------------------
+// Empirical craft rules — distilled from 12 benchmark novels (5.7万–105万 reads,
+// 5.4–9.1 ratings) + 27,575 real reader comments (段评) across 6 books.
+// Full evidence: docs/百万字脑洞续命与灵感设计规范.md §六–十一.
+// ---------------------------------------------------------------------------
+
+export const EMPIRICAL_CRAFT_BLOCK = `【热书实证工艺标准（12 本对标正文 + 27,575 条真实段评，强制执行）】
+1. **3 章小闭环节奏**：第 1 章点火（≤300 字内亮金手指/核心卖点，实证亮相位 84–607 字）→ 第 2 章首口兑现（金手指第一次真见效）→ 第 3 章见证者放大结算（围观者/配角替主角把爽点说破）→ 第 4–5 章切新场。每条章纲必须明确标注本章在闭环中的节点。
+2. **第 30 章拐点铁律**：约第 30 章前后必须安排一次强反弹（大地图跳转 / 对手层级跃升 / 阶段清盘大爽点 / 一个可被读者造梗的新爆点），否则热度断崖——3 本书实证第 31–60 章无爆点时段评暴跌 81%。底牌可以攒，但攒太久必须清盘收割，禁止无限囤牌不兑现。
+3. **章长与句段节奏**：单章约 2,200–3,000 字只打透 1 个核心冲突；段落中位约 21 字（6 分低分长段书约 60 字）、句均约 15 字、≤10 字短句占比约 35–40%——多用短段短句打节拍，偶尔长句串叙保留呼吸落差，不要整章长段平推。
+4. **对话克制**：9 分热书对话占比仅 11–13%，靠主角 OS/小算盘/动作切分为主。禁止长篇你来我往问答式交代信息；对话只用 3 种模具——①算账报价式对峙 ②打断半句+潜台词 ③可复读的口头梗/外号回收。
+5. **去套词**：套词密度目标 ≤3.5/万字（9 分热书 2.0–3.3，5.4 分书高达 11.7）。严控黑名单：倒吸一口凉气、瞳孔一缩、眉头紧皱、嘴角勾起、心中一凛、冷汗直冒、空气仿佛凝固、不禁、微微、缓缓、深吸一口气、眼中闪过、杀意凛然、恐怖如斯——用具体动作/物件/金额/身体细节代替一切套话反应。
+6. **活人配角不降智**：对手与配角必须有真实算盘、底牌、止损线和信息边界；见证者放大爽点要有自己的动机。严禁用三种读者最恨的降智：①主角明明强却硬憋着不还手当龟男/窝囊废（段评第一毒点）②反派排队送死、无脑挑衅 ③故作潇洒摆姿势装深沉。
+7. **爽点 4 拍拉丝**：压抑（先让主角/客户真肉疼）→ 信息差杠杆（读者先握半张底牌）→ 当场见血反转 → 对手变脸付账 → 更大危机钩子。不要一上来主角无敌碾压跳过压抑，也不要压了不还。
+8. **段评 3 大互动引擎（三选一为主，章纲里点名）**：①谋略推演空间——留一处让读者在段评区跟着算/猜/排方案的操作空间；②造梗命名——设计一个可被读者复读的外号/口头禅/战力标签（如「全责姐」「T0」式命名），后续可跨章回收；③伏笔猜谜——埋一个细节口子让读者猜。好公式读者愿喝五年，但公式外的国民痛点梗跨章回收（如数学题梗 → 20 章后语文梗）是百万神作级留存法宝。
+9. **世界观可被读者考据**：规则越自洽严谨，读者越愿在段评区写小论文帮你扩散；写新规则时先想清它的边界、代价与漏洞，再落笔。`;
+
+export function chapterLoopHint(chapterNo: number): string {
+  if (chapterNo === 1)
+    return "本章是【点火·第 1 章】：≤300 字内必须亮出金手指/核心卖点（实证热书在 84–607 字处亮相过半），章末留一个可被读者复读造梗的钩子；第 2 章要兑现第一口爽、第 3 章要有见证者放大结算。";
+  if (chapterNo === 2)
+    return "本章是【首口兑现·第 2 章】：金手指/卖点第一次真见效、真见钱/见血，不许只铺垫不兑现；兑现方式要具体到账面数字或对手当场变脸。";
+  if (chapterNo === 3)
+    return "本章是【见证者放大·第 3 章】：安排一个有自己动机的见证者/对手/围观者，替读者把爽点说破、给主角起外号或立标签，放大结算前两章的成果。";
+  if (chapterNo >= 4 && chapterNo <= 5)
+    return "本章是【切新场·第 4–5 章】：完成首个 3 章小闭环后干净利落切入新场景/新对手，不要原地磨同一冲突。";
+  if (chapterNo >= 28 && chapterNo <= 35)
+    return "本章处于【第 30 章拐点窗口】：实证 3 本书都在 30 章前后靠一次强反弹（换大地图/对手层级跃升/阶段清盘/造梗爆点）续命、无爆点则热度暴跌约 81%——本章必须安排一次可感知的阶段清盘或跃升，并回收一颗旧梗/旧伏笔。";
+  return "本章是常规推进章：每章仍须完成一次小额兑现（见钱/见血/见情）并留钩子；时刻警惕底牌囤积过久不收割，攒够就清盘。";
+}
+
 const DIRECTIONS_SYSTEM = `你是擅长连载网文节奏与戏剧推进的故事导演。
 你的任务是给作者的下一章提供 **3 条真正不同的推进方向**：
 - 方向一（稳推主线）：顺着上一章钩子把当前买卖/矛盾往前拱实；
@@ -115,7 +154,10 @@ const DIRECTIONS_SYSTEM = `你是擅长连载网文节奏与戏剧推进的故�
 1. **讲述顺序 ≠ 时间流水账**：第 1 场直接切入正在发生的危机、反常交易或两难瞬间，不要从“先停车、先摆道具、先算月租”的慢铺垫开场；
 2. **5 步爽点情绪链**：压抑/逼到墙角 → 信息差杠杆反差 → 当场见血或见钱反转 → 对手变脸 → 更大危机钩子；
 3. **信息差视角**：明确标注本方向主要用哪种戏剧效果（**戏剧讽刺**=读者先知道底牌看角色踩坑 / **悬念**=双方都不知道 / **惊奇反转**=读者误信 A 真相是 B）；
-4. 每条方向控制好密度（1 章只打透 1 个核心交易/冲突，最多 2–3 个关键数字），包含 3–5 个大白话动作细纲。`;
+4. 每条方向控制好密度（1 章只打透 1 个核心交易/冲突，最多 2–3 个关键数字），包含 3–5 个大白话动作细纲；
+5. 每条方向必填 \`loopNode\`（本章在 3 章小闭环/30 章拐点中的节点）和 \`engagementEngine\`（本章主打的段评互动引擎：谋略推演 / 造梗外号 / 伏笔猜谜 / 国民痛点梗回收，三选一并写清具体抓手，如拟用的外号或可猜的细节口子）。
+
+${EMPIRICAL_CRAFT_BLOCK}`;
 
 const SKELETON_SYSTEM = `你是精通黄金三章留存、情绪账户与信息差博弈的网文主笔。
 请严格依据导演拍板的细纲和已有前情，写出**完整一章正文（约 2,200–3,000 字）**：
@@ -124,15 +166,22 @@ const SKELETON_SYSTEM = `你是精通黄金三章留存、情绪账户与信息�
 - **活用信息差**：适当让读者比场上某一方先知道半张底牌（戏剧讽刺），让人替他捏汗或等着看他踩坑；
 - 时间线、唯一人物指代、金额算术和现实程序权限严格前后一致；
 - 章末落在具体局面变化或新炸弹上，让人忍不住立刻点下一章。
-直接输出正文纯文本（可用自然段分隔，不要输出标题、说明或 Markdown 修饰）。`;
+- **量化节奏（热书实证）**：段落以短段为主、句长长短错落带短句节拍，对话占比克制（用主角 OS/算盘/动作替你来我往），套词近乎清零（倒吸凉气/瞳孔一缩/微微缓缓类黑名单一律不用，改用具体动作与物件），配角的每个反应都要有自己的算盘而不是排队送死。
+直接输出正文纯文本（可用自然段分隔，不要输出标题、说明或 Markdown 修饰）。
+
+${EMPIRICAL_CRAFT_BLOCK}`;
 
 const POLISH_SYSTEM = `你是写惯了市井现实与网文连载的老练作者，正在把一份太工整、太像分镜脚本的初稿改成**真正有活人呼吸感的小说正文**：
 - 保住原稿里所有人物、时间、金额、事实、情节转折和章末钩子，关键数字前后一致；
 - **换掉机械摄像机视角，贴着主角脑子写**：多带一点主角自己的小算盘、行业里顺手冒出来的经验、干瘪的自嘲或偏心判断；普通动作顺手带过，不用把每句话都配成特写镜头；
 - **拉大长短句落差**：敢写一口气五六十个字带逗号连下去的碎嘴叙述，也敢紧接着甩一句两三个字的短口语；打破工整对仗和齐整的短段节拍；
 - **把对话写回真实活人**：人说话会绕弯、打断、重复半句、嫌贵嘟囔、算错零头、话没说完先低头看微信；把刻意提炼成海报标语式的“金句”拆回随口的家常交代或利益盘算；
-- **保留合理的毛糙与留白**：过场该跳就跳，比喻能不用就省掉，让段落长短自然参差、读起来像一个活人连载作者半夜坐在电脑前顺手码出来的。
-直接输出改写后的完整正文纯文本，不要输出解释或备注。`;
+- **保留合理的毛糙与留白**：过场该跳就跳，比喻能不用就省掉，让段落长短自然参差、读起来像一个活人连载作者半夜坐在电脑前顺手码出来的；
+- **顺手清掉套词与长段**：倒吸凉气/瞳孔一缩/眉头紧皱/微微/缓缓/不禁等黑名单套词一律换成具体动作或删掉；过长段落拆成短段（目标段落中位约 21 字），对话过密处改用 OS、动作或跳切；
+- **配角不降智**：对手的迟疑、让步、变脸都要有利益算盘支撑，绝不能为捧主角而突然变蠢。
+直接输出改写后的完整正文纯文本，不要输出解释或备注。
+
+${EMPIRICAL_CRAFT_BLOCK}`;
 
 export const VOICE_PRESETS = {
   street_dry: {
@@ -285,7 +334,11 @@ const OPENING_HOOKS_SYSTEM = `你是专门救活“无聊开篇”的网文金�
 2. 用普通人一秒听懂的 **人情、面子、谎言、私心、报应、尴尬、私人旧账** 开场；
 3. 按要求严格生成 **6 种完全不同原型** 的 120–180 字强兴趣开头，腔调松弛鲜活，像老作者茶馆讲故事，绝不端着写朗诵腔或简历式介绍；
 4. \`nextBeat\` 用一句话交代“紧接着下一秒会发生什么，逼着人非点下一页不可”。
-返回严格 JSON：{"hooks":[{"archetype":"...","label":"...","readerTrigger":"读者瞬间冒出的念头","opening":"120-180字完整开头","nextBeat":"下一秒推进"}]}。`;
+5. 第 1 章必须在 ≤300 字内亮出金手指/核心卖点（热书实证亮相位 84–607 字），并留一个可被读者复读造梗的记忆点（如一句口头禅、一个反差外号、一个国民痛点梗）；
+6. 开头要为「第 2 章首口兑现、第 3 章见证者放大」留好接口：章 1 点火、章 2 见效、章 3 有人替主角把爽点说破——不要把第一章写成孤立炫技。
+返回严格 JSON：{"hooks":[{"archetype":"...","label":"...","readerTrigger":"读者瞬间冒出的念头","opening":"120-180字完整开头","nextBeat":"下一秒推进"}]}。
+
+${EMPIRICAL_CRAFT_BLOCK}`;
 
 export async function suggestOpeningHooks(
   store: LibraryStore,
@@ -344,6 +397,8 @@ export interface BlindReadReport {
   readerName: string;
   readerModel: string;
   checkedAt: string;
+  /** 确定性工艺体检（段落中位/句均/短句占比/对话占比/套词密度 + 预警），盲读 prompt 已同步注入此数据 */
+  craft?: ChapterCraftReport;
 }
 
 const BlindReadSchema = z.object({
@@ -368,9 +423,11 @@ const BLIND_READ_SYSTEM = `你是一名挑剔、没耐心、正在手机上刷�
 1. keepReadingScore（1–10）：读完开头 300 字和全章，你愿意点“下一章”吗？
 2. dropOffQuote：逐字摘出你**最先想划走/觉得无聊**的那句原文；
 3. dropOffReason：用大白话直说为什么没吸引力（如：先慢吞吞摆道具像监控录像 / 两个人在街头算账没危机感 / 缺情绪债务压迫 / 读者没有信息差期待 / 没有人面临真损失）；
-4. missingElements：对照网文黄金留存要素，点出本章最缺的 2–4 项（如：开场炸弹、对手施压、戏剧讽刺、肉疼代价、主角反杀爽点、悬念钩子）；
+4. missingElements：对照网文黄金留存要素，点出本章最缺的 2–4 项（如：开场炸弹、对手施压、戏剧讽刺、肉疼代价、主角反杀爽点、悬念钩子），并特别检查热书级毛病：段落是否过长拖沓、是否满篇套词（倒吸凉气/瞳孔一缩类）、对话是否你来我往水字数、主角是否明明强却硬憋着不还手让人憋屈、配角是否降智送死、是否缺少可让读者在段评区推演/造梗/猜伏笔的互动抓手；
 5. hookRewrites：在不改变核心人物和题材的前提下，直接写 **2 版截然不同的“前 250 字强钩子开头”**（直接甩进危机/两难/反常交易/戏剧讽刺正中间，让人一看就停不下来！），腔调保持松弛自然的活人市井味。
-返回严格 JSON。`;
+返回严格 JSON。
+
+${EMPIRICAL_CRAFT_BLOCK}`;
 
 // ---------------------------------------------------------------------------
 // Deterministic Numeric & Timestamp Ledger Extractor (zero AI!)
@@ -469,14 +526,18 @@ export function extractNumericLedger(text: string): string {
 const HUMANIZE_SYSTEM = `你是专门把工整 AI 稿重写成“真人口吻连载正文”的定稿老作者。
 核心任务：在不丢失任何关键事实、人物关系、时间线、金额和冲突转折的前提下，彻底打散原本均匀对称的AI句式节奏，用活人的语气、参差的长短句、贴身的主角思绪和自然略糙的对话重新讲一遍这章故事。
 如果提供了【作者个人文风样板】，优先模仿样板的：段落长短分布、句号/逗号节奏、叙述口吻、用词习惯和幽默感（只学写法与节奏，不要搬样板里的情节或人名）。
-直接输出重写后的完整正文纯文本，不要输出标题、解释或备注。`;
+同时执行热书量化标准：段落中位约 21 字、句长错落多短句、对话占比克制（9 分热书仅 11–13%，多用 OS 与动作切分）、套词密度 ≤3.5/万字（倒吸凉气/瞳孔一缩/微微/缓缓等黑名单清零，换具体动作与物件），配角反应必须有自身算盘、禁止降智送死与主角硬憋不还手。
+直接输出重写后的完整正文纯文本，不要输出标题、解释或备注。
+
+${EMPIRICAL_CRAFT_BLOCK}`;
 
 const REWRITE_SYSTEM = `你是只动手术刀、绝不乱改未选中文字的局部重写编辑。
 你会收到：上文语境、**待重写片段**、下文语境、以及作者的吐槽/改法要求。
 请严格遵守：
 1. 只重写「待重写片段」，保证它的首尾能严丝合缝接回上文和下文；
 2. 保留人物名、关键事实、时间线与金额一致；
-3. 按作者要求把问题改透，用具体动作和自然对白说话。
+3. 按作者要求把问题改透，用具体动作和自然对白说话；
+4. 顺带执行去套词（倒吸凉气/瞳孔一缩/微微/缓缓等清零，换具体动作）、配角不降智（反应需有自身算盘）、主角不硬憋不还手；涉及段落过长时拆成短段。
 返回严格 JSON：{"replacement": "重写后的该段正文", "note": "一句话说明改了什么"}。`;
 
 const BOOKKEEP_SYSTEM = `你是安静、克制、只记干货的连载场记官。
@@ -626,7 +687,8 @@ export async function suggestChapterDirections(
   const userPrompt = [
     formatBundleForPrompt(ctx),
     authorHint.trim() ? `\n【作者本章意图/备注】\n${authorHint.trim()}` : "",
-    `\n请为第 ${chapterNo} 章给出 3 条截然不同的章纲方向，返回严格 JSON：{"directions":[{"title":"章标题","angle":"本方向卖点角度(≤40字)","goal":"本章目标","conflict":"核心冲突","turn":"关键转折","hook":"章末钩子","beats":["场1","场2","场3"],"promiseHint":"推进了哪条伏笔/死线"}]}`,
+    `\n【章节位置风险提示】${chapterLoopHint(chapterNo)}`,
+    `\n请为第 ${chapterNo} 章给出 3 条截然不同的章纲方向（每条必填 loopNode 与 engagementEngine），返回严格 JSON：{"directions":[{"title":"章标题","angle":"本方向卖点角度(≤40字)","goal":"本章目标","conflict":"核心冲突","turn":"关键转折","hook":"章末钩子","beats":["场1","场2","场3"],"promiseHint":"推进了哪条伏笔/死线","loopNode":"本章闭环节点","engagementEngine":"主打段评引擎及具体抓手"}]}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -647,6 +709,8 @@ export async function suggestChapterDirections(
     directions: res.data.directions.map((d) => ({
       ...d,
       promiseHint: d.promiseHint ?? "",
+      loopNode: d.loopNode ?? "",
+      engagementEngine: d.engagementEngine ?? "",
     })),
     providerName: res.providerName,
     model: res.model,
@@ -698,6 +762,7 @@ export async function draftChapterTwoPass(
     formatBundleForPrompt(ctx),
     `\n【本章拍板细纲】\n${effectivePlan}`,
     options.authorNote?.trim() ? `\n【作者补充指示】\n${options.authorNote.trim()}` : "",
+    `\n【章节位置风险提示】${chapterLoopHint(chapter.chapter_no)}`,
     `\n请写出第 ${chapter.chapter_no} 章完整正文初稿（约 2,400–3,200 字）。全程严格核对人物指代唯一、时间相减与金额加减正确。`,
   ]
     .filter(Boolean)
@@ -810,6 +875,7 @@ export async function draftChapterTwoPass(
     wordCount: saved.word_count,
     providerName: pass1.providerName,
     model: pass1.model,
+    craft: analyzeChapterCraft(formatted),
   };
 }
 
@@ -949,7 +1015,52 @@ export interface ProseRhythmReport {
   maxLen: number;
   foreignTokens: string[];
   cadenceHint: string;
+  /** 段落数量（按行计）— 热书实证段落中位约 21 字 */
+  paragraphCount: number;
+  medianParagraphChars: number;
+  /** ≤10 字短句占比（0–1）— 9 分热书约 0.35–0.42 */
+  shortSentenceShare: number;
+  /** 对话文本占全章比例（0–1）— 9 分热书仅 0.11–0.13 */
+  dialogueShare: number;
+  /** 套词黑名单命中总次数 */
+  clicheCount: number;
+  /** 套词密度（次/万字）— 9 分热书 ≤3.5，5.4 分书约 11.7 */
+  clichePer10k: number;
+  /** 命中的套词及次数，如「倒吸一口凉气×2」 */
+  clicheHits: string[];
+  /** 对照热书基线的量化预警（空数组 = 全部达标） */
+  warnings: string[];
 }
+
+/** Alias emphasizing the empirical-craft purpose of the extended rhythm report. */
+export type ChapterCraftReport = ProseRhythmReport;
+
+/** 套词黑名单 — 12 本对标书逐句审计出炉，9 分书密度 2.0–3.3/万字 vs 5.4 分书 11.7/万字 */
+export const CLICHE_PHRASES = [
+  "倒吸一口凉气",
+  "瞳孔一缩",
+  "瞳孔骤缩",
+  "眉头紧皱",
+  "眉头一皱",
+  "嘴角勾起",
+  "嘴角微微",
+  "心中一凛",
+  "心头一震",
+  "冷汗直冒",
+  "空气仿佛凝固",
+  "空气瞬间凝固",
+  "时间仿佛静止",
+  "一股寒意",
+  "深吸一口气",
+  "眼中闪过一丝",
+  "杀意凛然",
+  "恐怖如斯",
+  "不寒而栗",
+  "毛骨悚然",
+  "如临大敌",
+  // 注：「不禁/微微/缓缓」等单个常用词只在 prompt 里要求严控，不计入确定性套词密度，
+  // 以免正常用词把密度指标撑爆、失去预警意义。
+] as const;
 
 export interface AppliedFixItem {
   original: string;
@@ -1052,6 +1163,69 @@ export function analyzeProseRhythm(text: string): ProseRhythmReport {
     cadenceHint = "长短句落差充足（接近真人连载呼吸感）";
   }
 
+  // --- Empirical craft metrics (12-book audit baselines, zero AI) ---
+  const totalChars = Math.max(1, cleaned.replace(/\s/g, "").length);
+
+  const paragraphLens = cleaned
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s/g, "").length)
+    .filter((n) => n > 0);
+  const sortedParaLens = [...paragraphLens].sort((a, b) => a - b);
+  const medianParagraphChars = sortedParaLens.length
+    ? sortedParaLens[Math.floor(sortedParaLens.length / 2)]!
+    : 0;
+
+  const shortSentenceShare = count
+    ? lens.filter((n) => n <= 10).length / count
+    : 0;
+
+  let dialogueChars = 0;
+  for (const m of cleaned.matchAll(/“([^”]*)”/g)) dialogueChars += m[1]!.length;
+  for (const m of cleaned.matchAll(/"([^"]*)"/g)) dialogueChars += m[1]!.length;
+  const dialogueShare = dialogueChars / totalChars;
+
+  let clicheCount = 0;
+  const clicheHits: string[] = [];
+  for (const phrase of CLICHE_PHRASES) {
+    const hits = cleaned.split(phrase).length - 1;
+    if (hits > 0) {
+      clicheCount += hits;
+      clicheHits.push(`${phrase}×${hits}`);
+    }
+  }
+  const clichePer10k = Number(((clicheCount / totalChars) * 10000).toFixed(1));
+
+  const warnings: string[] = [];
+  if (paragraphLens.length >= 10 && medianParagraphChars > 45) {
+    warnings.push(
+      `段落中位 ${medianParagraphChars} 字偏长（9 分热书约 21 字、6 分长段书约 60 字）——多拆短段，对话与动作分行`,
+    );
+  }
+  if (count >= 20 && avgLen > 30) {
+    warnings.push(
+      `句均 ${avgLen.toFixed(1)} 字偏长（9 分热书约 15 字）——把长句拆成短句、插入 OS 与动作切分`,
+    );
+  }
+  if (count >= 20 && shortSentenceShare < 0.15) {
+    warnings.push(
+      `≤10 字短句仅占 ${(shortSentenceShare * 100).toFixed(0)}%（热书约 35–42%）——节奏偏平，缺短句节拍`,
+    );
+  }
+  if (totalChars >= 800 && dialogueShare > 0.38) {
+    warnings.push(
+      `对话占比 ${(dialogueShare * 100).toFixed(0)}% 偏高（9 分热书仅 11–13%）——小心你来我往的水字数，改用 OS/算盘/动作推进`,
+    );
+  }
+  if (clichePer10k > 10) {
+    warnings.push(
+      `套词密度 ${clichePer10k}/万字严重超标（热书 ≤3.5、5.4 分低分书约 11.7）：${clicheHits.slice(0, 4).join("、")}——换成具体动作与物件`,
+    );
+  } else if (clichePer10k > 6) {
+    warnings.push(
+      `套词密度 ${clichePer10k}/万字偏高（热书 ≤3.5）：${clicheHits.slice(0, 4).join("、")}——建议清理`,
+    );
+  }
+
   return {
     sentenceCount: count,
     avgLen: Number(avgLen.toFixed(1)),
@@ -1060,7 +1234,24 @@ export function analyzeProseRhythm(text: string): ProseRhythmReport {
     maxLen,
     foreignTokens,
     cadenceHint,
+    paragraphCount: paragraphLens.length,
+    medianParagraphChars,
+    shortSentenceShare: Number(shortSentenceShare.toFixed(3)),
+    dialogueShare: Number(dialogueShare.toFixed(3)),
+    clicheCount,
+    clichePer10k,
+    clicheHits,
+    warnings,
   };
+}
+
+/**
+ * Empirical chapter-craft gauge (zero AI): paragraph median, sentence length,
+ * short-sentence share, dialogue share and cliché density against the
+ * 9.1-rated benchmark baselines from the 12-novel audit.
+ */
+export function analyzeChapterCraft(text: string): ChapterCraftReport {
+  return analyzeProseRhythm(text);
 }
 
 export async function humanizeChapter(
@@ -1323,10 +1514,13 @@ export async function blindReadChapter(
     throw new Error("本章正文太短，至少先写 80 字再做盲读体检。");
   }
 
+  const craft = analyzeChapterCraft(text);
+  const craftLine = `【程序工艺体检（确定性数据，请在诊断里具体引用，不要凭感觉）】段落中位 ${craft.medianParagraphChars} 字（热书约 21）、句均 ${craft.avgLen} 字（热书约 15）、≤10字短句占 ${(craft.shortSentenceShare * 100).toFixed(0)}%（热书约 35–42%）、对话占 ${(craft.dialogueShare * 100).toFixed(0)}%（热书约 11–13%）、套词密度 ${craft.clichePer10k}/万字（热书 ≤3.5）${craft.clicheHits.length ? `，命中：${craft.clicheHits.join("、")}` : ""}。${craft.warnings.length ? `预警：${craft.warnings.join("；")}` : "无量化预警。"}`;
+
   const res = await callStructured(
     provider,
     BLIND_READ_SYSTEM,
-    `请以没耐心的手机路人读者视角盲读这章正文（不看任何大纲设定）：\n\n${text.slice(0, 12000)}\n\n返回严格 JSON：{"keepReadingScore":1-10,"dropOffQuote":"最先想划走的原句","dropOffReason":"大白话原因","missingElements":["..."],"hookRewrites":[{"angle":"视角名","opening":"前250字强钩子新开头"},{"angle":"...","opening":"..."}]}`,
+    `请以没耐心的手机路人读者视角盲读这章正文（不看任何大纲设定）：\n\n${text.slice(0, 12000)}\n\n${craftLine}\n\n返回严格 JSON：{"keepReadingScore":1-10,"dropOffQuote":"最先想划走的原句","dropOffReason":"大白话原因","missingElements":["..."],"hookRewrites":[{"angle":"视角名","opening":"前250字强钩子新开头"},{"angle":"...","opening":"..."}]}`,
     BlindReadSchema,
     {
       temperature: 0.72,
@@ -1345,5 +1539,6 @@ export async function blindReadChapter(
     readerName: res.providerName,
     readerModel: res.model,
     checkedAt: new Date().toISOString(),
+    craft,
   };
 }

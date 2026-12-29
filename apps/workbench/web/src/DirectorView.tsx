@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BookDetail, BookSummary, ChapterDirection, ChapterRow } from "./types";
+import type { BookDetail, BookSummary, ChapterCraftReport, ChapterDirection, ChapterRow } from "./types";
 
 interface DirectorViewProps {
   books: BookSummary[];
@@ -179,6 +179,7 @@ export function DirectorView(props: DirectorViewProps) {
     missingElements: string[];
     hookRewrites: Array<{ angle: string; opening: string }>;
     readerName: string;
+    craft?: ChapterCraftReport;
   } | null>(null);
 
   useEffect(() => {
@@ -356,16 +357,22 @@ export function DirectorView(props: DirectorViewProps) {
         detail?: BookDetail;
         books?: BookSummary[];
         wordCount?: number;
+        craft?: ChapterCraftReport;
         error?: string;
       };
       if (!res.ok || !data.detail) throw new Error(data.error ?? "生成正文失败");
       onDetailUpdated(data.detail, data.books);
       const updated = data.detail.chapters.find((c) => c.id === activeChapter.id);
       if (updated) onSelectChapter(updated);
+      const craftNote = data.craft
+        ? data.craft.warnings.length > 0
+          ? `⚠️ 工艺体检 ${data.craft.warnings.length} 项预警：${data.craft.warnings[0]}`
+          : `✅ 工艺达标（段落中位 ${data.craft.medianParagraphChars} 字 · 套词 ${data.craft.clichePer10k}/万字）`
+        : "";
       onNotify(
         skipPolish
-          ? `骨架初稿已落盘（${data.wordCount ?? 0} 字），历史版本已保留`
-          : `两遍正文已生成（${data.wordCount ?? 0} 字），已自动保存新版本`,
+          ? `骨架初稿已落盘（${data.wordCount ?? 0} 字），历史版本已保留${craftNote ? "；" + craftNote : ""}`
+          : `两遍正文已生成（${data.wordCount ?? 0} 字），已自动保存新版本${craftNote ? "；" + craftNote : ""}`,
       );
     } catch (err) {
       onNotify((err as Error).message, "error");
@@ -734,6 +741,43 @@ export function DirectorView(props: DirectorViewProps) {
     const foreign = Array.from(
       new Set((cleaned.match(/[a-zA-Z]{3,}/g) ?? []).filter((w) => !ignore.has(w) && !ignore.has(w.toUpperCase()))),
     ).slice(0, 6);
+
+    // 热书工艺仪表（12 本对标书实证基线，与后端 analyzeChapterCraft 同口径）
+    const paraLens = cleaned
+      .split(/\r?\n/)
+      .map((l) => l.replace(/\s/g, "").length)
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+    const medianPara = paraLens.length ? paraLens[Math.floor(paraLens.length / 2)]! : 0;
+    const shortShare = lens.length ? lens.filter((n) => n <= 10).length / lens.length : 0;
+    const totalChars = Math.max(1, cleaned.replace(/\s/g, "").length);
+    let dialogueChars = 0;
+    for (const m of cleaned.matchAll(/“([^”]*)”/g)) dialogueChars += m[1]!.length;
+    for (const m of cleaned.matchAll(/"([^"]*)"/g)) dialogueChars += m[1]!.length;
+    const dialogueShare = dialogueChars / totalChars;
+    const clicheList = ["倒吸一口凉气", "瞳孔一缩", "瞳孔骤缩", "眉头紧皱", "眉头一皱", "嘴角勾起", "嘴角微微", "心中一凛", "心头一震", "冷汗直冒", "空气仿佛凝固", "空气瞬间凝固", "时间仿佛静止", "一股寒意", "深吸一口气", "眼中闪过一丝", "杀意凛然", "恐怖如斯", "不寒而栗", "毛骨悚然", "如临大敌"];
+    let clicheCount = 0;
+    const clicheHits: string[] = [];
+    for (const phrase of clicheList) {
+      const hits = cleaned.split(phrase).length - 1;
+      if (hits > 0) {
+        clicheCount += hits;
+        clicheHits.push(`${phrase}×${hits}`);
+      }
+    }
+    const clichePer10k = (clicheCount / totalChars) * 10000;
+    const craftWarnings: string[] = [];
+    if (paraLens.length >= 10 && medianPara > 45)
+      craftWarnings.push(`段落中位 ${medianPara} 字偏长（热书约 21 字）`);
+    if (lens.length >= 20 && avg > 30)
+      craftWarnings.push(`句均 ${avg.toFixed(1)} 字偏长（热书约 15 字）`);
+    if (lens.length >= 20 && shortShare < 0.15)
+      craftWarnings.push(`≤10 字短句仅 ${(shortShare * 100).toFixed(0)}%（热书约 35–42%）`);
+    if (totalChars >= 800 && dialogueShare > 0.38)
+      craftWarnings.push(`对话占比 ${(dialogueShare * 100).toFixed(0)}% 偏高（热书约 11–13%）`);
+    if (clichePer10k > 6)
+      craftWarnings.push(`套词密度 ${clichePer10k.toFixed(1)}/万字偏高（热书 ≤3.5）：${clicheHits.slice(0, 3).join("、")}`);
+
     return {
       count: lens.length,
       avg: avg.toFixed(1),
@@ -741,6 +785,12 @@ export function DirectorView(props: DirectorViewProps) {
       min: lens.length ? Math.min(...lens) : 0,
       max: lens.length ? Math.max(...lens) : 0,
       foreign,
+      medianPara,
+      shortShare,
+      dialogueShare,
+      clichePer10k,
+      clicheHits,
+      warnings: craftWarnings,
     };
   }, [chapterContent]);
 
@@ -1172,6 +1222,20 @@ export function DirectorView(props: DirectorViewProps) {
                         方向 {i + 1}：《{dir.title}》
                       </div>
                       <div style={{ color: "var(--ink-soft)" }}>{dir.angle}</div>
+                      {(dir.loopNode || dir.engagementEngine) && (
+                        <div className="control-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                          {dir.loopNode && (
+                            <span className="badge" title="3 章小闭环 / 第30章拐点节点（12 本热书实证）">
+                              🧭 {dir.loopNode}
+                            </span>
+                          )}
+                          {dir.engagementEngine && (
+                            <span className="badge" title="本章主打的段评互动引擎（27,575 条段评实证）">
+                              💬 {dir.engagementEngine}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div style={{ lineHeight: 1.45 }}>
                         <strong>转折：</strong>
                         {dir.turn}
@@ -1683,6 +1747,8 @@ export function DirectorView(props: DirectorViewProps) {
                   <span>
                     实时节奏体检：{rhythm.count} 句 · 均长 {rhythm.avg} 字 · 落差 σ={rhythm.std}（{rhythm.min}–{rhythm.max} 字）
                     {Number(rhythm.std) < 9 ? " · 偏齐整短句" : Number(rhythm.std) >= 14 ? " · 长短错落 ✓" : ""}
+                    {" · "}段落中位 {rhythm.medianPara} 字（热书≈21） · ≤10字句 {(rhythm.shortShare * 100).toFixed(0)}%（热书≈35–42%） · 对话 {(rhythm.dialogueShare * 100).toFixed(0)}%（热书≈11–13%） · 套词 {rhythm.clichePer10k.toFixed(1)}/万字（热书≤3.5）
+                    {rhythm.warnings.length > 0 ? " · ⚠️ " + rhythm.warnings.join("；") : " · ✅ 达标热书基线"}
                   </span>
                   {rhythm.foreign.length > 0 && (
                     <strong>疑似异语错词：{rhythm.foreign.join("、")}</strong>
@@ -1799,6 +1865,20 @@ export function DirectorView(props: DirectorViewProps) {
                       {blindReport.missingElements.map((el, i) => (
                         <span key={i} className="badge">{el}</span>
                       ))}
+                    </div>
+                  )}
+                  {blindReport.craft && (
+                    <div style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", borderRadius: 8, padding: 8, lineHeight: 1.55 }}>
+                      <strong>工艺体检（确定性数据 · 热书基线对照）：</strong>
+                      段落中位 {blindReport.craft.medianParagraphChars} 字（≈21）· 句均 {blindReport.craft.avgLen} 字（≈15）· ≤10字句 {(blindReport.craft.shortSentenceShare * 100).toFixed(0)}%（≈35–42%）· 对话 {(blindReport.craft.dialogueShare * 100).toFixed(0)}%（≈11–13%）· 套词 {blindReport.craft.clichePer10k}/万字（≤3.5）
+                      {blindReport.craft.clicheHits.length > 0 && (
+                        <div style={{ color: "#b42318" }}>套词命中：{blindReport.craft.clicheHits.join("、")}</div>
+                      )}
+                      {blindReport.craft.warnings.length > 0 ? (
+                        <div style={{ color: "#b54708" }}>⚠️ {blindReport.craft.warnings.join("；")}</div>
+                      ) : (
+                        <div style={{ color: "#027a48" }}>✅ 无量化预警，工艺达标</div>
+                      )}
                     </div>
                   )}
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>

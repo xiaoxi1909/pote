@@ -162,9 +162,13 @@ export type {
 } from "./wildsparks.js";
 
 export {
+  CLICHE_PHRASES,
+  EMPIRICAL_CRAFT_BLOCK,
   OPENING_ARCHETYPES,
   VOICE_PRESETS,
+  analyzeChapterCraft,
   analyzeProseRhythm,
+  chapterLoopHint,
   applyChapterFixes,
   auditChapterFacts,
   blindReadChapter,
@@ -183,6 +187,7 @@ export type {
   ApplyFixesResult,
   BlindReadReport,
   BookkeepResult,
+  ChapterCraftReport,
   ChapterDirection,
   ChapterFactAudit,
   ChapterFactIssue,

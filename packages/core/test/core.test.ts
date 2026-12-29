@@ -8,7 +8,9 @@ import {
   SCHEMA_VERSION,
   TABLE_NAMES,
   VOICE_PRESETS,
+  analyzeChapterCraft,
   analyzeProseRhythm,
+  chapterLoopHint,
   applyChapterFixes,
   assignSparkAxes,
   auditChapterFacts,
@@ -744,12 +746,19 @@ describe("@novelos/core multi-model config & spark seeds", () => {
     try {
       const dirs = await suggestChapterDirections(store, provider, book.slug, 1, "从时间差切入");
       expect(dirs.directions.length).toBe(3);
+      // Empirical craft fields default gracefully when the model omits them
+      expect(typeof dirs.directions[0]!.loopNode).toBe("string");
+      expect(typeof dirs.directions[0]!.engagementEngine).toBe("string");
+      expect(chapterLoopHint(1)).toContain("点火");
+      expect(chapterLoopHint(30)).toContain("30 章拐点");
 
       const drafted = await draftChapterTwoPass(store, provider, book.slug, ch1.id, {
         planOverride: dirs.directions[0]!,
       });
       expect(drafted.polished).toContain("碾过民政局后巷的积水");
       expect(drafted.chapter.rev).toBe(2);
+      expect(drafted.craft).toBeDefined();
+      expect(typeof drafted.craft.medianParagraphChars).toBe("number");
 
       const rw = await rewriteSelection(store, provider, book.slug, {
         chapterNo: 1,
@@ -782,6 +791,23 @@ describe("@novelos/core multi-model config & spark seeds", () => {
 
       const rhythm = analyzeProseRhythm("今天礼拜三，biasanya这个钟点该来电话了。他说行。这事儿其实没你想得那么复杂，就是谁先沉不住气谁先掏钱罢了。");
       expect(rhythm.foreignTokens).toContain("biasanya");
+      // Empirical craft gauge: cliché-stuffed long-paragraph prose must trip warnings,
+      // while short-paragraph / short-sentence prose passes clean.
+      const craftBad = analyzeChapterCraft(
+        Array(24)
+          .fill("他倒吸一口凉气，瞳孔一缩，眉头紧皱，嘴角勾起一抹冷笑，心中一凛，冷汗直冒，空气仿佛凝固，杀意凛然。")
+          .join("\n\n"),
+      );
+      expect(craftBad.clicheCount).toBeGreaterThan(50);
+      expect(craftBad.clichePer10k).toBeGreaterThan(6);
+      expect(craftBad.medianParagraphChars).toBeGreaterThan(45);
+      expect(craftBad.warnings.length).toBeGreaterThanOrEqual(3);
+      const craftGood = analyzeChapterCraft(
+        Array(24).fill("他停了。\n\n灯灭了。\n\n门开了。\n\n人走了。").join("\n\n"),
+      );
+      expect(craftGood.clicheCount).toBe(0);
+      expect(craftGood.shortSentenceShare).toBeGreaterThan(0.9);
+      expect(craftGood.warnings).toEqual([]);
       expect(VOICE_PRESETS.street_dry.label).toBe("市井冷幽默");
 
       const fa = await auditChapterFacts(store, provider, book.slug, ch1.id);
@@ -803,6 +829,8 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       const br = await blindReadChapter(store, provider, book.slug, ch1.id);
       expect(br.keepReadingScore).toBe(4);
       expect(br.hookRewrites.length).toBe(2);
+      expect(br.craft).toBeDefined();
+      expect(br.craft!.sentenceCount).toBeGreaterThan(0);
     } finally {
       store.closeAll();
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));

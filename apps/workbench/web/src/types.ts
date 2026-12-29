@@ -253,6 +253,28 @@ export interface ChapterDirection {
   hook: string;
   beats: string[];
   promiseHint: string;
+  /** 3 章小闭环节点 / 第30章拐点标注（后端实证规则注入，旧数据可能缺失） */
+  loopNode?: string;
+  /** 本章主打段评互动引擎（谋略推演/造梗外号/伏笔猜谜/国民痛点梗回收） */
+  engagementEngine?: string;
+}
+
+export interface ChapterCraftReport {
+  sentenceCount: number;
+  avgLen: number;
+  stdDev: number;
+  minLen: number;
+  maxLen: number;
+  foreignTokens: string[];
+  cadenceHint: string;
+  paragraphCount: number;
+  medianParagraphChars: number;
+  shortSentenceShare: number;
+  dialogueShare: number;
+  clicheCount: number;
+  clichePer10k: number;
+  clicheHits: string[];
+  warnings: string[];
 }
 
 export interface AiTraceEntry {
