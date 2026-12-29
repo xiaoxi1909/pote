@@ -34,6 +34,7 @@ import {
   formatNovelParagraphs,
   generateSparks,
   generateWildSparks,
+  wildSparkSlotPlan,
   wildSparkSimilarity,
   getChatEndpoint,
   getSchemaVersion,
@@ -865,6 +866,11 @@ describe("@novelos/core multi-model config & spark seeds", () => {
   });
 
   it("generates unique orthogonal wild spark collisions and splits fresh vs killed via cold critic", async () => {
+    // v12.1 slot plan: 汇率型 exactly once in a 15-slot box; seats cycle all four kinds.
+    const plans = Array.from({ length: 15 }, (_, i) => wildSparkSlotPlan(i));
+    expect(plans.filter((pl) => pl.ruleType === "汇率型")).toHaveLength(1);
+    expect(new Set(plans.slice(0, 4).map((pl) => pl.seatKind)).size).toBe(4);
+    expect(new Set(plans.map((pl) => pl.ruleType)).size).toBe(4);
     const xh15 = rollWildCollisions(["玄幻脑洞"], 15);
     expect(new Set(xh15.map((c) => c.anchor)).size).toBe(15);
 

@@ -157,6 +157,7 @@ export {
   EMOTION_ENGINES,
   GENRE_SPARK_ENGINES,
   generateWildSparks,
+  wildSparkSlotPlan,
   rollWildCollisions,
   wildSparkSimilarity,
 } from "./wildsparks.js";
