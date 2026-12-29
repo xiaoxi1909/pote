@@ -180,6 +180,9 @@ export interface BookDetail {
   chapters: ChapterRow[];
   plans: Array<{
     id: string;
+    scope: string;
+    ref_key: string;
+    volume_no: number | null;
     chapter_no: number | null;
     title: string;
     goal: string;
@@ -188,16 +191,21 @@ export interface BookDetail {
     hook: string;
     beats_json: string;
     status: string;
+    rev?: number;
   }>;
   entities: Array<{
     id: string;
     kind: string;
     name: string;
+    aliases_json: string;
     scope: string;
     canon_level: string;
     public_brief: string;
     secret_note: string;
     acting_hint: string;
+    status: string;
+    first_chapter_no: number | null;
+    last_chapter_no: number | null;
   }>;
   promises: Array<{
     id: string;

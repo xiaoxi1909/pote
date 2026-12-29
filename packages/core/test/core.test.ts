@@ -913,4 +913,60 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }
   });
+
+  it("persists outline hierarchy (contract + volume/arc plans) and entity cards for the director UI", () => {
+    const store = new LibraryStore(createTempDir());
+    try {
+      const book = store.createBook({ title: "大纲测试书", genre: "玄幻脑洞", styleNotes: "" });
+      store.upsertContract(book.slug, {
+        hook: "保持优雅就无敌",
+        readerPromise: "无敌不憋屈，每 3 章一次兑现",
+        immediatePayoff: "第 2 章首口见效",
+        protagonistDesire: "活到剧情结束回家复活",
+        protagonistFlaw: "脏手即失效的身穿弱点",
+        antagonist: "世界意识",
+        coreRules: ["符合优雅即无敌", "脏手即失效"],
+        arcChange: "张家起盘 → 盗墓大地图 → 青铜门终局",
+        taboos: ["禁止硬憋不还手"],
+      });
+      const vol = store.upsertPlan(book.slug, {
+        scope: "volume", refKey: "vol-1", volumeNo: 1, chapterNo: null,
+        title: "第一卷 · 张家", goal: "立住辈分与优雅规则", conflict: "张家试探",
+        turn: "第 30 章清盘", hook: "世界意识盯上主角", beats: ["入族", "首墓"], status: "active",
+      });
+      const arc = store.upsertPlan(book.slug, {
+        scope: "arc", refKey: "arc-1", volumeNo: 1, chapterNo: null,
+        title: "首墓弧", goal: "优雅首秀", conflict: "粽子围攻", turn: "误解迪化",
+        hook: "圣婴传闻扩散", beats: ["下墓"], status: "active",
+      });
+      // Editing same refKey overwrites in place (no duplicate rows)
+      store.upsertPlan(book.slug, {
+        scope: "volume", refKey: "vol-1", volumeNo: 1, chapterNo: null,
+        title: "第一卷 · 张家（修订）", goal: "立住辈分与优雅规则", conflict: "张家试探",
+        turn: "第 30 章清盘", hook: "世界意识盯上主角", beats: ["入族", "首墓"], status: "active",
+      });
+      const ent = store.upsertEntity(book.slug, {
+        kind: "character", name: "张榭", aliases: ["小榭"], scope: "global",
+        canonLevel: "hard", publicBrief: "张家族老",
+        secretNote: "前代圣婴伏笔", actingHint: "被迫优雅，嘴上谦逊",
+        status: "active", firstChapterNo: 1,
+      });
+      expect(ent.name).toBe("张榭");
+
+      const detail = store.getBookDetail(book.slug)!;
+      expect(detail.contract?.hook).toBe("保持优雅就无敌");
+      expect(detail.contract?.arc_change).toContain("青铜门");
+      const plans = detail.plans;
+      expect(plans.filter((x) => x.scope === "volume")).toHaveLength(1);
+      expect(plans.find((x) => x.scope === "volume")?.title).toBe("第一卷 · 张家（修订）");
+      expect(plans.filter((x) => x.scope === "arc")).toHaveLength(1);
+      expect(arc.id).toBeTruthy();
+      expect(vol.id).toBeTruthy();
+      expect(detail.entities).toHaveLength(1);
+      expect(detail.entities[0]?.secret_note).toContain("圣婴");
+      expect(JSON.parse(detail.entities[0]!.aliases_json)).toEqual(["小榭"]);
+    } finally {
+      store.closeAll();
+    }
+  });
 });

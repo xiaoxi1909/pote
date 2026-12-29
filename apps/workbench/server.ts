@@ -613,13 +613,15 @@ async function handleApi(
     return true;
   }
 
-  // M2 本章导演台: upsert chapter plan / beats
+  // M2 本章导演台: upsert plan — chapter （章纲） or volume/arc （卷纲/弧纲 = 大纲分卷）
   const planSaveMatch = pathname.match(/^\/api\/books\/([^/]+)\/plans$/);
   if (method === "POST" && planSaveMatch?.[1]) {
     const slug = decodeURIComponent(planSaveMatch[1]);
     const body = await readJsonBody<{
-      chapterNo: number;
-      volumeNo?: number;
+      scope?: "volume" | "arc" | "chapter";
+      refKey?: string;
+      volumeNo?: number | null;
+      chapterNo?: number | null;
       title: string;
       goal?: string;
       conflict?: string;
@@ -628,12 +630,24 @@ async function handleApi(
       beats?: string[];
       status?: "idea" | "active" | "diverged" | "done" | "dropped";
     }>(req);
+    const scope = body.scope ?? "chapter";
+    const volumeNo = body.volumeNo ?? 1;
+    const chapterNo = scope === "chapter" ? (body.chapterNo ?? 1) : null;
+    const refKey =
+      body.refKey?.trim() ||
+      (scope === "chapter"
+        ? `ch-${chapterNo}`
+        : scope === "volume"
+          ? `vol-${volumeNo}`
+          : `arc-${volumeNo}`);
     const plan = store.upsertPlan(slug, {
-      scope: "chapter",
-      refKey: `ch-${body.chapterNo}`,
-      volumeNo: body.volumeNo ?? 1,
-      chapterNo: body.chapterNo,
-      title: body.title.trim() || `第${body.chapterNo}章`,
+      scope,
+      refKey,
+      volumeNo,
+      chapterNo,
+      title:
+        body.title?.trim() ||
+        (scope === "chapter" ? `第${chapterNo}章` : scope === "volume" ? `第${volumeNo}卷` : `弧线 ${volumeNo}`),
       goal: body.goal ?? "",
       conflict: body.conflict ?? "",
       turn: body.turn ?? "",
@@ -642,6 +656,72 @@ async function handleApi(
       status: body.status ?? "active",
     });
     sendJson(res, 200, { plan, detail: store.getBookDetail(slug) });
+    return true;
+  }
+
+  // M2 本章导演台: upsert story contract （核心契约 = 大纲总纲：卖点/承诺/主角/对手/规则/长线演变）
+  const contractSaveMatch = pathname.match(/^\/api\/books\/([^/]+)\/contract$/);
+  if (method === "PUT" && contractSaveMatch?.[1]) {
+    const slug = decodeURIComponent(contractSaveMatch[1]);
+    const body = await readJsonBody<{
+      hook?: string;
+      readerPromise?: string;
+      immediatePayoff?: string;
+      protagonistDesire?: string;
+      protagonistFlaw?: string;
+      antagonist?: string;
+      coreRules?: string[];
+      arcChange?: string;
+      taboos?: string[];
+    }>(req);
+    const contract = store.upsertContract(slug, {
+      hook: body.hook ?? "",
+      readerPromise: body.readerPromise ?? "",
+      immediatePayoff: body.immediatePayoff ?? "",
+      protagonistDesire: body.protagonistDesire ?? "",
+      protagonistFlaw: body.protagonistFlaw ?? "",
+      antagonist: body.antagonist ?? "",
+      coreRules: Array.isArray(body.coreRules) ? body.coreRules.filter((r) => r.trim()) : [],
+      arcChange: body.arcChange ?? "",
+      taboos: Array.isArray(body.taboos) ? body.taboos.filter((r) => r.trim()) : [],
+    });
+    sendJson(res, 200, { contract, detail: store.getBookDetail(slug) });
+    return true;
+  }
+
+  // M2 本章导演台: upsert entity card （人物/地点/物品/规则/势力） — keyed by kind+name
+  const entitySaveMatch = pathname.match(/^\/api\/books\/([^/]+)\/entities$/);
+  if (method === "POST" && entitySaveMatch?.[1]) {
+    const slug = decodeURIComponent(entitySaveMatch[1]);
+    const body = await readJsonBody<{
+      kind?: "character" | "location" | "item" | "rule" | "faction";
+      name?: string;
+      aliases?: string[];
+      scope?: string;
+      canonLevel?: "hard" | "soft" | "fog";
+      publicBrief?: string;
+      secretNote?: string;
+      actingHint?: string;
+      status?: "active" | "dead" | "disabled" | "temp";
+      firstChapterNo?: number | null;
+    }>(req);
+    if (!body.name?.trim()) {
+      sendJson(res, 400, { error: "实体名称不能为空" });
+      return true;
+    }
+    const entity = store.upsertEntity(slug, {
+      kind: body.kind ?? "character",
+      name: body.name.trim(),
+      aliases: Array.isArray(body.aliases) ? body.aliases.filter((a) => a.trim()) : [],
+      scope: body.scope ?? "global",
+      canonLevel: body.canonLevel ?? "soft",
+      publicBrief: body.publicBrief ?? "",
+      secretNote: body.secretNote ?? "",
+      actingHint: body.actingHint ?? "",
+      status: body.status ?? "active",
+      firstChapterNo: body.firstChapterNo ?? null,
+    });
+    sendJson(res, 200, { entity, detail: store.getBookDetail(slug) });
     return true;
   }
 
