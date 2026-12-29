@@ -657,7 +657,7 @@ export function App() {
       return;
     }
     if (directMode) {
-      showToast("野火种盲盒（账本优先三段式）目前需走本地服务模式（关闭右上角浏览器直连）", "error");
+      showToast("野火种盲盒（脑洞先行四段式）目前需走本地服务模式（关闭右上角浏览器直连）", "error");
       return;
     }
     setWildBusy(true);
@@ -690,7 +690,7 @@ export function App() {
         ...res.killed.map((x) => x.anchor),
       ]);
       showToast(
-        `世界账本优先生成 ${res.fresh.length + res.killed.length} 条火种 → 独立责编已毙掉 ${res.killed.length} 条，留下 ${res.fresh.length} 条${wildLiked.length || wildDisliked.length ? "（已结合你的历史品味）" : ""}！`,
+        `一句话脑洞先行生成 ${res.fresh.length + res.killed.length} 条火种 → 独立责编已毙掉 ${res.killed.length} 条，留下 ${res.fresh.length} 条${wildLiked.length || wildDisliked.length ? "（已结合你的历史品味）" : ""}！`,
         "ok",
       );
     } catch (err) {

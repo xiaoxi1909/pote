@@ -883,9 +883,10 @@ describe("@novelos/core multi-model config & spark seeds", () => {
     expect(overlap.length).toBe(0);
 
     let callCount = 0;
+    let seedCalls = 0;
     let ledgerCalls = 0;
     let deriveCalls = 0;
-    // v9: 8 cards = 2 batches x (1 ledger call + 1 derive call) + critic chunks of 5 = 6 calls.
+    // v11: 8 cards = 2 batches x (1 seed + 1 ledger + 1 derive) + critic chunks of 5 = 8 calls.
     const v9Engines = [
       "每次接新委托都亲手判定情报真伪再决定接单",
       "每次遇袭都亲手判定对方招式破绽并记入档案",
@@ -913,8 +914,24 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       const bodyText = Buffer.concat(chunks).toString("utf-8");
       const isCritic = bodyText.includes("独立筛稿责编");
       const isLedger = bodyText.includes("账本六项");
+      const isSeed = bodyText.includes("能直接当书名的脑洞");
       let content: string;
-      if (isLedger) {
+      if (isSeed) {
+        const batchNo = seedCalls;
+        seedCalls += 1;
+        content = JSON.stringify({
+          seeds: Array.from({ length: 4 }, (_, localIdx) => {
+            const g = batchNo * 4 + localIdx;
+            return {
+              index: localIdx,
+              hookLabel: g === 0 ? "老梗倒计时" : `新画面${g}`,
+              genre: "玄幻脑洞",
+              flavor: g % 2 === 0 ? "爽点直给" : "悬疑探谜",
+              seedLine: `第${g}号穷人一个铜板换一年安稳日子当场生效不赊账`,
+            };
+          }),
+        });
+      } else if (isLedger) {
         const batchNo = ledgerCalls;
         ledgerCalls += 1;
         content = JSON.stringify({
@@ -1019,8 +1036,8 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(gated?.verdict).toContain("Q1主角不主动");
       expect(gated?.engine).toContain("判定");
       expect(res.fresh[0]?.escalationAxis).toContain("行会收编"); // mock escalation carried through
-      // v9: 2 ledger + 2 derive + 2 critic chunks (8 cards / 5) = 6 calls; ledger fields ride on every kept card
-      expect(callCount).toBe(6);
+      // v11: 2 seed + 2 ledger + 2 derive + 2 critic chunks (8 cards / 5) = 8 calls; ledger fields ride on every kept card
+      expect(callCount).toBe(8);
       expect(res.fresh.every((f) => f.boon.length > 0 && f.witness.length > 0 && f.assetLedger.length > 0)).toBe(true);
       expect(res.fresh.every((f) => f.assetLedger.length <= 150 && f.seat.length <= 150)).toBe(true);
       expect(res.fresh.every((f) => typeof f.noveltyScore === "number" && typeof f.longevityScore === "number")).toBe(true);

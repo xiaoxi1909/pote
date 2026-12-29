@@ -3,7 +3,10 @@ import { z } from "zod";
 import { callStructured, isProviderConfigured, type ModelProvider } from "./ai.js";
 
 // ---------------------------------------------------------------------------
-// Wild Spark Blind-Box v9 ("野火种盲盒 · 世界账本优先").
+// Wild Spark Blind-Box v9/v11 ("野火种盲盒 · 脑洞先行、账本续航").
+// v11 order correction: a direct one-line brainhole seed is frozen FIRST
+// (concrete price/condition + payoff, no world-building explanation), then
+// the six-field ledger grows around that seed, then cards are derived.
 // Diagnosis (12-book teardown): benchmark premises are RELATIONSHIP designs
 // (protagonist seat x world rule x witness), costs denominated in identity /
 // secrets / opportunity — never body parts. v8 cards inverted this: a
@@ -403,6 +406,37 @@ const capped = (min: number, cap: number) =>
     .min(min)
     .transform((v) => (v.length > cap ? v.slice(0, cap) : v));
 
+const SeedBatchSchema = z.object({
+  seeds: z
+    .array(
+      z.object({
+        index: z.number().int().min(0),
+        hookLabel: capped(1, 24),
+        genre: capped(1, 20),
+        flavor: capped(1, 16),
+        seedLine: capped(8, 90),
+      }),
+    )
+    .min(1),
+});
+
+// v11 第〇段：直给脑洞种子。先有一句能直接当书名的脑洞，账本才围绕它生长；
+// 反过来先写账本，钩子只会是流程说明。种子标准：一句话直给——谁 + 什么具体
+// 条件/价格/数字 + 得到什么，不解释设定，零门槛可懂，允许化用旧梗标题。
+const SEED_SYSTEM_V11 = `你是资深连载作者，先交「直给脑洞种子」：每颗种子就是一句能直接当书名的脑洞，不需要任何设定解释，读者一眼就懂、一眼就想点。
+【种子标准】
+- 一句话直给：主谓宾齐全——谁（穷老头、八岁小孩、摆摊的、满级大佬）+ 什么具体条件（一个铜板、三天、一次签字、一碗饭）+ 得到什么（一年功力、一夜无敌、一个夜市摊位）。必须含具体数字或价格，不许抽象词打头。
+- 梗要直给：允许化用现成梗的标题结构（如「莫欺少年穷」式），内容必须全新、不得照抄已发表作品的设定。示例结构（学结构，别抄内容）：价格型「X铜板换Y年功力」；时间型「睡一觉醒来多了一门本事」；身份型「八岁小孩当上了XX」。
+- 人先于机构：种子里先出现具体的人和他的处境，机构、制度、登记流程一律不许出现在种子里。
+- 类型轮换（每批种子类型各不相同）：价格错位（什么东西能换什么）、身份错位（谁变成了谁）、条件白嫖（做了小动作必得大回报）、时间错位（哪段时间能换什么）、数量错位（一人/一件触发群体变化）。
+- 主角处境第一眼可感：穷、老、小、贪、懒、社畜、满级装穷……处境本身就是钩子的一半。
+【禁令】
+- 禁止解释设定、禁止世界观名词堆砌、禁止「登记/收编/抄录/入册」类流程词。
+- 禁止身体改造类钩子（器官、血肉、缝刻吞压）。
+- 禁止抽象口号（什么长生、什么气运）没有具体价格或条件撑着。
+【作者的尺子】USER 里若有作者亲手选中/毙掉的卡，学选中卡种子的直给成色，避开被毙卡的毛病。
+返回严格 JSON：{"seeds":[{"index":0,"hookLabel":"3-7字短标签","genre":"所属赛道（USER清单之一）","flavor":"气质标签（≤10字）","seedLine":"一句话直给脑洞，20-45字"}]}。`;
+
 const LedgerBatchSchema = z.object({
   ledgers: z
     .array(
@@ -465,7 +499,8 @@ type CriticReview = z.input<typeof CriticBatchSchema>["reviews"][number];
 // 不是血肉道具。账本六项全部脱离主角自洽，冻结后才允许派生卡面。
 const LEDGER_SYSTEM_V9 = `你是资深连载作者，先设计「世界账本」再谈主角。每条账本必须脱离主角自转：主角不存在，这个世界照样运转、照样追逐利益。
 【账本六项】
-- 「worldOrder」世界订单：一句话写清脱离主角的运转逻辑——谁在追逐什么资源或权力、靠什么规则分配、倒霉的是谁。要具体到势力与利益，不许空泛的「弱肉强食」。
+- 「worldOrder」世界订单：一句话写清脱离主角的运转逻辑——谁在追逐什么资源或权力、靠什么规则分配、倒霉的是谁。要具体到势力与利益，不许空泛的「弱肉强食」。世界订单必须能解释种子为什么可能（比如那句价格为什么存续、为什么没被买空）。
+- 围绕冻结种子生长：每条账本对应 USER 里同编号的脑洞种子，保底面就是种子规则能办成的事，代价面就是同一规则的限制；不许偷换种子、不许把种子改成流程说明。
 - 「boon / bane」双面规则：同一条外挂规则的两面，必须咬合在同一次使用上。好消息面是主角被规则保底得到的东西（位置、资格、力量）；坏消息面是同一规则的限制（上限锁死、破功条件、暴露风险、机会成本）。不许写成互不相干的优缺点清单。
 - 「witness」见证者：谁在场观看、放大、误读主角的每次操作（直播弹幕、制度机器、群众投票、宿敌组织、当地习俗……）。必须具体到一个社会实体，不许写「追兵」。
 - 「assetLedger」资产总账：只增不减的资产名（词条库、情报网、声望、信徒、档案、人脉、星数……），必须能被主角调动并兑换出新选择。禁止用伤害、裂痕、倒计时这类递减向死账充当总账。
@@ -497,7 +532,7 @@ const DERIVE_SYSTEM_V9 = `你是资深连载主笔。现在按给定的「世界
 - 「engine」主角每章亲手执行的操作循环。优先脑力/社交/经营类动词：选择取舍、维持人设、适应学习、调动资产、分发资源、提前布局、应付见证者与对手。把双面规则实际操作起来：好消息面怎么用、坏消息面怎么咬，都要在引擎里看得见。禁止默认套路「把某物缝进/刻进/压进身体」；身体动作只有账本世界订单明确允许且不可替代时才可采用。
 - 「cost」代价取自账本的坏消息面，按章内咬人的方式写清：什么时候触发、失去什么（身份、秘密、机会、人设纪律、时间、暴露风险）、随资产扩大如何变重。空话不合格。
 - 「escalationAxis」升级 = 世界反应强度递增（个人麻烦→组织介入→制度收编→势力博弈），叠加资产总账扩大后解锁的新选择；必须与对手利益咬合，禁止地名清单。
-- 「spark」一句话卖点，必须同时看得出主角席位、双面规则和对手利益，不许只剩一个猎奇画面。
+- 「spark」一句话卖点，保留种子的一句话直给（具体条件+回报仍能一眼读懂），同时看得出主角席位与对手利益；不许扩写成设定说明，也不许退化成纯猎奇画面。
 - 「firstAction」第 1 章死局或错位瞬间，主角亲手的第一步，并且当场要有可感的见证者反应（震惊破防、全员误读脑补、竞价抢夺、制度当场变脸皆可，不要只写例行登记抄录）；要有肉疼压迫或强反差笑点，禁止纯偷占便宜开局。
 - 「hookLabel」3-7 字短标签；「flavor」气质标签自选（≤10字）；「genre」沿用账本的赛道。
 【硬规则】
@@ -509,6 +544,8 @@ const DERIVE_SYSTEM_V9 = `你是资深连载主笔。现在按给定的「世界
 
 // v9 第三段：独立责编先审账本自洽，再过 100 章拷问。无杀卡配额。
 const CRITIC_SYSTEM_V9 = `你是独立筛稿责编，和作者不是同一个人，不替作者圆场；本批没有必须毙掉的配额，杀多少由卡本身决定。每条卡附带其世界账本，先审账本，再审卡面。
+【第零审：脑洞直给】
+先看卖点是否还是一句直给脑洞：具体条件/价格 + 回报，一眼就懂，不需要先读世界订单才能懂。卖点被账本术语和流程词（登记、收编、抄录、入册）撑满、读完不知道主角占了什么便宜的：noveltyScore ≤ 5。种子被偷换（卡面和冻结种子不是同一个脑洞）的按硬伤处理。
 【第一审：账本自洽】
 逐条追问：世界订单是否脱离主角自转（主角消失，世界还运转吗）？双面规则是否同一规则的两面、咬合在同一次使用上吗？见证者是否具体到社会实体？资产总账是否只增不减、且能调动出新选择？对手是否有自己的利益逻辑与容忍理由？
 任意两项答不上来：killed=true 且 longevityScore ≤ 5。
@@ -557,6 +594,7 @@ interface LedgerItem {
 }
 
 interface FreeSpark extends LedgerItem {
+  seedLine: string;
   hookLabel: string;
   flavor: string;
   engine: string;
@@ -627,14 +665,40 @@ export async function generateWildSparks(
         ? `\n【本轮已用过的世界与角度（不要撞型、不要换词复读）】\n${avoidAngles.slice(-18).map((x) => `- ${x.slice(0, 70)}`).join("\n")}`
         : "";
 
-    // ① 世界账本
+    // ⓪ 直给脑洞种子（先冻结一句能当书名的脑洞，账本围绕它生长）
+    const seedUser = [
+      `【赛道边界】\n${genreGuide}`,
+      likedBlock,
+      dislikedBlock,
+      moodBlock,
+      avoidBlock,
+      `\n请先交本批 ${n} 条直给脑洞种子（赛道在下列清单内自选）：${activeGenres.join("、")}。每颗种子一句话：谁 + 具体条件/价格/数字 + 得到什么，不解释设定。`,
+      `\n返回严格 JSON：{"seeds":[...${n}条]}，index 按本批 0 起编。`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const seedRes = await callStructured(provider, SEED_SYSTEM_V11, seedUser, SeedBatchSchema, {
+      temperature: 1.0,
+      maxTokens: 4096,
+      timeoutMs: 120_000,
+      label: `野火种盲盒v11 ① 直给脑洞种子（第 ${b + 1}/${batches} 批 · ${n} 条）`,
+    });
+    const seedsByIdx = new Map(seedRes.data.seeds.map((sd) => [sd.index, sd]));
+    const seedText =
+      seedRes.data.seeds.length > 0
+        ? `\n【冻结脑洞种子】（逐条围绕它长账本，编号对应，不许偷换）\n${seedRes.data.seeds.map((sd) => `[${sd.index}]（${sd.genre}）${sd.hookLabel}：${sd.seedLine}`).join("\n")}`
+        : "";
+
+    // ① 世界账本（围绕冻结种子）
     const ledgerUser = [
       `【赛道边界】\n${genreGuide}`,
       likedBlock,
       dislikedBlock,
       moodBlock,
       avoidBlock,
-      `\n请设计本批 ${n} 条世界账本（赛道在下列清单内自选，不要为了凑标签硬拼设定）：${activeGenres.join("、")}。每条先立世界订单与双面规则，再定见证者、资产总账、对手利益与主角席位。`,
+      seedText,
+      `\n请围绕冻结种子逐条设计世界账本（编号一一对应）：${activeGenres.join("、")}。每条先立世界订单与双面规则（保底面=种子能办成的事），再定见证者、资产总账、对手利益与主角席位。`,
       `\n返回严格 JSON：{"ledgers":[...${n}条]}，index 按本批 0 起编。`,
     ]
       .filter(Boolean)
@@ -644,7 +708,7 @@ export async function generateWildSparks(
       temperature: 0.9,
       maxTokens: 8192,
       timeoutMs: 120_000,
-      label: `野火种盲盒v9 ① 世界账本（第 ${b + 1}/${batches} 批 · ${n} 条）`,
+      label: `野火种盲盒v11 ② 世界账本（第 ${b + 1}/${batches} 批 · ${n} 条）`,
     });
 
     const ledgers = ledgerRes.data.ledgers;
@@ -655,7 +719,7 @@ export async function generateWildSparks(
     const ledgerText = ledgers
       .map((l, i) => {
         const idx = typeof l.index === "number" ? l.index : i;
-        return `[${idx}]（${l.genre}）世界订单：${l.worldOrder} ｜ 保底面：${l.boon} ｜ 代价面：${l.bane} ｜ 见证者：${l.witness} ｜ 资产总账：${l.assetLedger} ｜ 对手利益：${l.opponentInterest} ｜ 主角席位：${l.seat}`;
+        return `[${idx}]（${l.genre}）种子：${seedsByIdx.get(idx)?.seedLine ?? "（无）"} ｜ 世界订单：${l.worldOrder} ｜ 保底面：${l.boon} ｜ 代价面：${l.bane} ｜ 见证者：${l.witness} ｜ 资产总账：${l.assetLedger} ｜ 对手利益：${l.opponentInterest} ｜ 主角席位：${l.seat}`;
       })
       .join("\n");
     const deriveUser = [
@@ -673,13 +737,14 @@ export async function generateWildSparks(
       temperature: 0.85,
       maxTokens: 8192,
       timeoutMs: 120_000,
-      label: `野火种盲盒v9 ② 账本派生卡面（第 ${b + 1}/${batches} 批）`,
+      label: `野火种盲盒v11 ③ 账本派生卡面（第 ${b + 1}/${batches} 批）`,
     });
 
     for (const sp of deriveRes.data.sparks) {
       const led = ledgerByIdx.get(sp.index) ?? ledgerByIdx.get(sp.index - 0) ?? ledgers[0];
       if (!led) continue;
       const item: FreeSpark = {
+        seedLine: seedsByIdx.get(sp.index)?.seedLine ?? seedsByIdx.get(led.index)?.seedLine ?? "",
         genre: led.genre || sp.genre.trim() || activeGenres[0]!,
         worldOrder: led.worldOrder,
         boon: led.boon,
@@ -761,7 +826,7 @@ export async function generateWildSparks(
       chunk
         .map(
           (a, i) =>
-            `[${offset + i}]（${a.genre} · ${a.flavor}）${a.hookLabel}：${a.spark} ｜ 世界：${a.worldOrder} ｜ 双面：${a.boon}／${a.bane} ｜ 见证者：${a.witness} ｜ 资产：${a.assetLedger} ｜ 对手：${a.opponentInterest} ｜ 席位：${a.seat} ｜ 引擎：${a.engine} ｜ 代价：${a.cost} ｜ 升级轴：${a.escalationAxis} ｜ 第1章：${a.firstAction}`,
+            `[${offset + i}]（${a.genre} · ${a.flavor}）${a.hookLabel}：${a.spark} ｜ 种子：${a.seedLine} ｜ 世界：${a.worldOrder} ｜ 双面：${a.boon}／${a.bane} ｜ 见证者：${a.witness} ｜ 资产：${a.assetLedger} ｜ 对手：${a.opponentInterest} ｜ 席位：${a.seat} ｜ 引擎：${a.engine} ｜ 代价：${a.cost} ｜ 升级轴：${a.escalationAxis} ｜ 第1章：${a.firstAction}`,
         )
         .join("\n"),
       `\n请按方括号内的全局编号逐条返回严格 JSON：{"reviews":[...]}，每条都必须给出，漏一条即视为漏审。`,
@@ -776,7 +841,7 @@ export async function generateWildSparks(
         temperature: 0.15,
         maxTokens: 8192,
         timeoutMs: 120_000,
-        label: `野火种盲盒v9 ③ 独立责编筛稿（先审账本 · 第 ${ci + 1}/${criticChunks.length} 组 · ${chunk.length}条 · 无配额）`,
+        label: `野火种盲盒v11 ④ 独立责编筛稿（先审脑洞直给与账本 · 第 ${ci + 1}/${criticChunks.length} 组 · ${chunk.length}条 · 无配额）`,
       },
     );
     for (const r of criticRes.data.reviews) reviewByIdx.set(r.index, r);
