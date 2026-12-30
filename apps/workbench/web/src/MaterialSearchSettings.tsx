@@ -83,7 +83,8 @@ export function MaterialSearchSettings({ directMode, onNotify }: Props) {
   };
 
   return (
-    <section className="panel">
+    // 设置页是两列网格：本区块横跨两列，避免单独占一列造成布局错位。
+    <section className="panel" style={{ gridColumn: "1 / -1" }}>
       <h3 style={{ marginTop: 0 }}>素材检索（DeepSeek 官方 Search API）</h3>
       <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
         这是检索专用的 Key，与上方模型服务商的 Key 分开保存。模型网关（如 opencode）的 Key 不能用于检索。
