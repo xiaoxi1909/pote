@@ -37,8 +37,8 @@ npm run check-budget
 | Monorepo 骨架 + `tsconfig.base.json` + `.gitignore` | L3 | npm workspaces 配置完成，编译/类型检查全绿 |
 | `packages/core/src/schema.ts`（10 表 + 不可变触发器 + Zod 契约） | L3 | 真实 SQLite 单测全绿，已接入读写 API 与 UI |
 | `packages/core/src/storage.ts`（原子落盘 / 快照 / 引文失效 / 整书导出） | L3 | Markdown 镜像 + `rev` 乐观锁 + 候选→事实状态机 |
-| `packages/core/src/ai.ts` · `director.ts` · `wildsparks.ts` · `spark.ts` · `refract.ts` | L3 | BYOK 多模型 + 推理模型 root-cause 修复 + 多段式创作流水线 |
-| `apps/workbench`（三栏写作台 + 导演台 + 浏览器直连模式） | L3 | 建书 / 写作 / 导演台主链闭环可用；AI 能力需自配 Key |
+| `packages/core/src/ai.ts` · `director.ts` · `wildsparks.ts` · `spark.ts` · `refract.ts` | L2 | 单测用模拟模型覆盖主流程；**未用真实模型端到端验证**，灵感生成结果质量未评估 |
+| `apps/workbench`（三栏写作台 + 导演台 + 浏览器直连模式） | L2 | 建书 / 保存 / 账本 / 导出接口已用真实服务验证；灵感与导演台 AI 接口仅验证无 Key 与坏输出的错误路径；页面点击未测 |
 | `scripts/check-budget.ts`（硬预算门禁） | L3 | 校验 Git、单 Schema ≤ 10 表、环境变量 ≤ 3、Core 纯净度、DSH UI ≤ 300 行 |
 | `.github/workflows/ci.yml`（CI 门禁自动化） | L3 | push/PR 自动跑 build → typecheck → test → check-budget，首次运行已绿（PR #2） |
 | `adapters/dsh-plugin` / `adapters/mcp` | L0 | 仅工作区骨架，未进入 M4 |
