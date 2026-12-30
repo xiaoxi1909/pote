@@ -22,7 +22,10 @@ import {
   humanizeChapter,
   isProviderConfigured,
   listAiTraces,
+  MaterialLibrary,
+  buildMaterialBlock,
   loadModelsConfig,
+  materialAdapterFromEnv,
   mixSparks,
   pulseSparks,
   readRuntimeConfig,
@@ -31,6 +34,7 @@ import {
   rollSeeds,
   saveLaunchPackToStore,
   saveModelsConfig,
+  searchAndStore,
   suggestChapterDirections,
   suggestOpeningHooks,
   testProvider,
@@ -291,6 +295,38 @@ async function handleApi(
     return true;
   }
 
+  // Inspiration materials: list / search (adapter from env) / delete
+  if (method === "GET" && pathname === "/api/materials") {
+    sendJson(res, 200, { items: new MaterialLibrary(store).list() });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/materials/search") {
+    const body = await readJsonBody<{ query?: string; count?: number }>(req);
+    // Prefer an explicit search env; otherwise reuse the DeepSeek key already configured for models.
+    const models = loadModelsConfig(store);
+    const deepseekProvider = models.providers.find((p) => p.enabled && p.preset === "deepseek" && p.apiKey);
+    const adapter = materialAdapterFromEnv(process.env, undefined, deepseekProvider?.apiKey);
+    if (!adapter) {
+      sendJson(res, 400, { error: "未配置素材检索：请在模型中启用 DeepSeek 的 API Key，或设置环境变量 MATERIAL_SEARCH_URL" });
+      return true;
+    }
+    try {
+      const result = await searchAndStore(adapter, new MaterialLibrary(store), String(body.query ?? ""), body.count ?? 5);
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "素材检索失败" });
+    }
+    return true;
+  }
+
+  const materialDeleteMatch = pathname.match(/^\/api\/materials\/([^/]+)$/);
+  if (method === "DELETE" && materialDeleteMatch) {
+    const removed = new MaterialLibrary(store).remove(decodeURIComponent(materialDeleteMatch[1]!));
+    sendJson(res, removed ? 200 : 404, removed ? { ok: true } : { error: "素材不存在" });
+    return true;
+  }
+
   // Wild Spark Blind-Box: orthogonal (Anchor x Twist) collisions -> independent cold cliché critic!
   if (method === "POST" && pathname === "/api/sparks/wild") {
     const body = await readJsonBody<{
@@ -302,6 +338,7 @@ async function handleApi(
       moodHint?: string;
       likedExamples?: string[];
       dislikedExamples?: string[];
+      materialIds?: string[];
     }>(req);
     const models = loadModelsConfig(store);
     const provider = getProviderForRole(models, "spark");
@@ -309,6 +346,11 @@ async function handleApi(
       sendJson(res, 400, { error: "请先配置并启用「构思火花」模型 API Key" });
       return true;
     }
+    // Optional inspiration materials chosen by the author (ids from the material library).
+    const pickedIds = new Set(body.materialIds ?? []);
+    const materialContext = pickedIds.size > 0
+      ? buildMaterialBlock(new MaterialLibrary(store).list().filter((x) => pickedIds.has(x.id)))
+      : "";
     // v8: independent critic — prefer the dedicated critic role, fall back to spark/draft.
     const criticProvider =
       getProviderForRole(models, "critic") ??
@@ -324,6 +366,7 @@ async function handleApi(
       ...(body.likedExamples?.length ? { likedExamples: body.likedExamples.slice(-3) } : {}),
       ...(body.dislikedExamples?.length ? { dislikedExamples: body.dislikedExamples.slice(-3) } : {}),
       ...(criticProvider !== provider ? { criticProvider } : {}),
+      ...(materialContext ? { materialContext } : {}),
     });
     sendJson(res, 200, result);
     return true;

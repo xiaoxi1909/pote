@@ -643,6 +643,8 @@ export async function generateWildSparks(
     dislikedExamples?: string[];
     /** Independent critic provider (falls back to `provider`). */
     criticProvider?: ModelProvider;
+    /** 外部素材块（见 buildMaterialBlock），仅作灵感参考。 */
+    materialContext?: string;
   },
 ): Promise<WildSparkResult> {
   if (!isProviderConfigured(provider)) {
@@ -672,6 +674,7 @@ export async function generateWildSparks(
       ? `\n【作者亲手毙掉的卡（避开这些毛病）】\n${options.dislikedExamples.slice(-3).map((x) => `- ${x.slice(0, 160)}`).join("\n")}`
       : "";
   const moodBlock = options.moodHint?.trim() ? `\n【作者口味提示】${options.moodHint.trim()}` : "";
+  const materialBlock = options.materialContext?.trim() ? `\n${options.materialContext.trim()}` : "";
 
   // v12.1: 句型与主角处境由代码排表下发（盒级多样性不能指望模型跨批自律：
   // v12 首盒汇率型出现 4 次、处境全是底层小人物，就是反证）。
@@ -698,6 +701,7 @@ export async function generateWildSparks(
       likedBlock,
       dislikedBlock,
       moodBlock,
+      materialBlock,
       avoidBlock,
       `\n【本批计划（照单执行，不许自选）】\n${Array.from({ length: n }, (_, i) => { const pl = planForSlot(b * batchSize + i); return `第${i}颗：句型=${pl.ruleType}，主角处境=${pl.seatKind}`; }).join("\n")}`,
       `\n请先交本批 ${n} 条真脑洞种子（赛道在下列清单内自选）：${activeGenres.join("、")}。每颗给齐三字段：主角规则句(谁+具体条件/价格/数字+必得什么) + 半条限制(成功执行时也咬人的只能/必须/否则) + 重复循环(主角亲手反复做、对象会不断补充的动作)。第 i 颗的句型与主角处境必须服从上方计划。`,
@@ -724,6 +728,7 @@ export async function generateWildSparks(
       likedBlock,
       dislikedBlock,
       moodBlock,
+      materialBlock,
       avoidBlock,
       seedText,
       `\n请围绕冻结种子逐条补账本（编号一一对应）：${activeGenres.join("、")}。worldOrder 只借一句话现成底座，boon=规则兑现、bane=半条限制如何咬人，再用底座现成角色定见证者、资产总账、对手利益与主角处境。`,
@@ -756,6 +761,7 @@ export async function generateWildSparks(
       likedBlock,
       dislikedBlock,
       moodBlock,
+      materialBlock,
       `\n请按冻结种子+账本派生 ${ledgers.length} 条火种卡：引擎=重复循环的操作化，代价=半条限制按章咬人，升级轴写循环被现成势力接住放大，首章动作带见证者反应。`,
       `\n返回严格 JSON：{"sparks":[...]}，index 与账本一致。`,
     ]

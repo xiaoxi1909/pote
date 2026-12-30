@@ -243,3 +243,21 @@ export function readRuntimeConfig(
     allowHosts,
   };
 }
+
+export {
+  DEFAULT_SOURCE_LABEL,
+  MIN_RELEVANCE,
+  MaterialLibrary,
+  buildMaterialBlock,
+  createDeepSeekSearchAdapter,
+  createHttpSearchAdapter,
+  materialAdapterFromEnv,
+  materialIdFromUrl,
+  normalizeMaterialUrl,
+  sanitizeHit,
+  searchAndStore,
+  type MaterialItem,
+  type MaterialSearchAdapter,
+  type MaterialSearchHit,
+  type MaterialSourceType,
+} from "./materials.js";
