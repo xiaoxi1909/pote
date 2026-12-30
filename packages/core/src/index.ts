@@ -1,3 +1,5 @@
+export { InputError, ModelOutputError } from "./errors.js";
+export { stripInternalLabels } from "./wildsparks.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 

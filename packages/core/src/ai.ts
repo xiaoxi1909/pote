@@ -1,3 +1,4 @@
+import { ModelOutputError } from "./errors.js";
 import { randomUUID } from "node:crypto";
 import type { ZodType } from "zod";
 import type { LibraryStore } from "./storage.js";
@@ -894,7 +895,7 @@ export async function callStructured<T>(
         if (!(retryErr as Error).message.includes("返回了空内容")) break;
       }
     }
-    throw new Error(
+    throw new ModelOutputError(
       `模型「${provider.name}」${options.label ? `（${options.label}）` : ""}连续多次只输出推理内容、未输出最终 JSON（${summarizeStructuredError(lastErr)}）。已关闭思考并抬高预算重试仍未恢复——请稍后重试，或给该角色换用非推理模型/更稳的模型。`,
     );
   };
@@ -1000,7 +1001,7 @@ export async function callStructured<T>(
           providerName: retry.providerName,
         };
       } catch {
-        throw new Error(
+        throw new ModelOutputError(
           `模型「${provider.name}」${options.label ? `（${options.label}）` : ""}连续两次未通过结构校验（${summarizeStructuredError(retryErr)}）。通常是输出被截断、字段超长或引号未转义——请稍后重试；若反复出现，请减少单次条数或换用更稳的模型。`,
         );
       }

@@ -22,7 +22,9 @@ import {
   humanizeChapter,
   isProviderConfigured,
   listAiTraces,
+  InputError,
   MaterialLibrary,
+  ModelOutputError,
   buildMaterialBlock,
   readSavedSearchKey,
   searchKeyStatus,
@@ -1061,6 +1063,16 @@ const server = createServer(async (req, res) => {
     // keep the stack out of the server log.
     if (err instanceof StateConflictError) {
       sendJson(res, 409, { error: err.message, code: err.code });
+      return;
+    }
+    // 作者输入问题 → 400；模型输出不合格 → 502（可重试，不是服务器故障）。
+    if (err instanceof InputError) {
+      sendJson(res, 400, { error: err.message });
+      return;
+    }
+    if (err instanceof ModelOutputError) {
+      console.error(`[${method} ${url.pathname}] model-output: ${err.message}`);
+      sendJson(res, 502, { error: err.message });
       return;
     }
     console.error(`[${method} ${url.pathname}]`, err);

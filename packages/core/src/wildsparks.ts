@@ -626,6 +626,32 @@ export function wildSparkSlotPlan(slot: number): { ruleType: string; seatKind: s
   };
 }
 
+
+/**
+ * 清除内部编号（如「路3」「路 1：」）。这些编号只用于提示词内部分类，
+ * 不应出现在作者可见的字段里。模型偶尔会把它们照抄出来，这里做兜底。
+ */
+const INTERNAL_LABEL_RE = /路\s*[1-6](?![0-9])[：:、，,\s]*/g;
+export function stripInternalLabels(text: string): { text: string; hit: boolean } {
+  const hit = INTERNAL_LABEL_RE.test(text);
+  INTERNAL_LABEL_RE.lastIndex = 0;
+  return { text: hit ? text.replace(INTERNAL_LABEL_RE, "") : text, hit };
+}
+
+function scrubCard(item: FreeSpark): { card: FreeSpark; hits: string[] } {
+  const hits: string[] = [];
+  const card = { ...item } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(card)) {
+    if (typeof value !== "string") continue;
+    const cleaned = stripInternalLabels(value);
+    if (cleaned.hit) {
+      hits.push(key);
+      card[key] = cleaned.text.trim() || value;
+    }
+  }
+  return { card: card as unknown as FreeSpark, hits };
+}
+
 export async function generateWildSparks(
   provider: ModelProvider,
   options: {
@@ -800,7 +826,11 @@ export async function generateWildSparks(
         spark: sp.spark.trim(),
         firstAction: sp.firstAction.trim(),
       };
-      collected.push(item);
+      const scrubbed = scrubCard(item);
+      if (scrubbed.hits.length > 0) {
+        console.warn(`[wild] 已清除内部编号，字段：${scrubbed.hits.join(",")}，卡片：${item.hookLabel}`);
+      }
+      collected.push(scrubbed.card);
       avoidAngles.push(
         `${item.hookLabel}｜规则（${item.ruleType}）：${item.brainholeRule.slice(0, 30)}｜限制：${item.halfRule.slice(0, 18)}｜循环：${item.repeatLoop.slice(0, 18)}｜见证者：${item.witness.slice(0, 18)}｜资产：${item.assetLedger.slice(0, 18)}：${item.engine.slice(0, 24)}`,
       );
