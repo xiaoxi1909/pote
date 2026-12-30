@@ -19,6 +19,7 @@ import {
   saveBrowserKey,
 } from "./browser-ai";
 import { DirectorView } from "./DirectorView";
+import { MaterialSearchSettings } from "./MaterialSearchSettings";
 import { TraceDrawer } from "./TraceDrawer";
 import {
   api,
@@ -2587,6 +2588,7 @@ export function App() {
         {/* ==================== TAB 3: SETTINGS ==================== */}
         {tab === "settings" && draftModels && state && (
           <div className="settings-grid">
+            <MaterialSearchSettings directMode={directMode} onNotify={(text, kind) => showToast(text, kind)} />
             <section className="panel">
               <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
                 <h3 style={{ margin: 0 }}>多家模型 API 配置（OpenAI 兼容）</h3>

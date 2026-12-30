@@ -24,6 +24,9 @@ import {
   listAiTraces,
   MaterialLibrary,
   buildMaterialBlock,
+  readSavedSearchKey,
+  searchKeyStatus,
+  writeSavedSearchKey,
   loadModelsConfig,
   materialAdapterFromEnv,
   mixSparks,
@@ -301,14 +304,29 @@ async function handleApi(
     return true;
   }
 
+  if (method === "GET" && pathname === "/api/materials/config") {
+    sendJson(res, 200, searchKeyStatus(process.env, store));
+    return true;
+  }
+
+  if (method === "PUT" && pathname === "/api/materials/config") {
+    const body = await readJsonBody<{ apiKey?: string; clear?: boolean }>(req);
+    if (body.clear === true) {
+      writeSavedSearchKey(store, null);
+    } else if (typeof body.apiKey === "string" && body.apiKey.trim()) {
+      writeSavedSearchKey(store, body.apiKey);
+    }
+    // 留空保存不覆盖原 Key。
+    sendJson(res, 200, searchKeyStatus(process.env, store));
+    return true;
+  }
+
   if (method === "POST" && pathname === "/api/materials/search") {
     const body = await readJsonBody<{ query?: string; count?: number }>(req);
-    // Prefer an explicit search env; otherwise reuse the DeepSeek key already configured for models.
-    const models = loadModelsConfig(store);
-    const deepseekProvider = models.providers.find((p) => p.enabled && p.preset === "deepseek" && p.apiKey);
-    const adapter = materialAdapterFromEnv(process.env, undefined, deepseekProvider?.apiKey);
+    // 只使用检索专用 Key（环境变量或设置页保存），绝不复用模型服务商的 Key。
+    const adapter = materialAdapterFromEnv(process.env, undefined, readSavedSearchKey(store));
     if (!adapter) {
-      sendJson(res, 400, { error: "未配置素材检索：请在模型中启用 DeepSeek 的 API Key，或设置环境变量 MATERIAL_SEARCH_URL" });
+      sendJson(res, 400, { error: "未配置素材检索：请在设置页填写「素材检索 Key」，或设置环境变量 DEEPSEEK_SEARCH_KEY" });
       return true;
     }
     try {

@@ -9,6 +9,9 @@ import {
   createDeepSeekSearchAdapter,
   createHttpSearchAdapter,
   materialAdapterFromEnv,
+  readSavedSearchKey,
+  searchKeyStatus,
+  writeSavedSearchKey,
   normalizeMaterialUrl,
   sanitizeHit,
   searchAndStore,
@@ -210,6 +213,34 @@ describe("materials: HTTP adapter", () => {
     expect(materialAdapterFromEnv({})).toBeNull();
     expect(materialAdapterFromEnv({ MATERIAL_SEARCH_URL: "  " })).toBeNull();
     expect(materialAdapterFromEnv({ MATERIAL_SEARCH_URL: "https://search.example/api" })).not.toBeNull();
+  });
+});
+
+describe("materials: search key storage", () => {
+  it("stores the search key separately, masks it, and never returns it whole", () => {
+    const { store } = tmpLibrary();
+    expect(searchKeyStatus({}, store)).toEqual({ hasKey: false, keyPreview: "", source: "none" });
+    writeSavedSearchKey(store, "sk-abcdef1234567890");
+    expect(readSavedSearchKey(store)).toBe("sk-abcdef1234567890");
+    const status = searchKeyStatus({}, store);
+    expect(status.source).toBe("saved");
+    expect(status.keyPreview).toBe("sk-…7890");
+    expect(JSON.stringify(status)).not.toContain("abcdef");
+    writeSavedSearchKey(store, null);
+    expect(searchKeyStatus({}, store).hasKey).toBe(false);
+  });
+
+  it("env key wins over saved key; saved key is used when env is empty", async () => {
+    const { store } = tmpLibrary();
+    writeSavedSearchKey(store, "sk-saved-0000");
+    let auth = "";
+    const fetchFn = (async (_i: string | URL, init?: RequestInit) => {
+      auth = String((init?.headers as Record<string, string>).Authorization);
+      return new Response('{"results":[]}', { status: 200 });
+    }) as typeof fetch;
+    await materialAdapterFromEnv({}, fetchFn, readSavedSearchKey(store))!.search("q", 1);
+    expect(auth).toBe("Bearer sk-saved-0000");
+    expect(searchKeyStatus({ DEEPSEEK_SEARCH_KEY: "sk-env-1111" }, store).source).toBe("env");
   });
 });
 

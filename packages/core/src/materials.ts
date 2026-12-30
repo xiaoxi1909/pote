@@ -140,6 +140,50 @@ export class MaterialLibrary {
   }
 }
 
+/** 检索专用 Key 保存在库目录的独立文件里（0600），不与模型服务商混用。 */
+export interface MaterialSearchKeyStatus {
+  hasKey: boolean;
+  keyPreview: string;
+  source: "env" | "saved" | "none";
+}
+
+function searchConfigPath(store: LibraryStore): string {
+  return join(store.rootDir, "materials-search.json");
+}
+
+export function maskKey(key: string): string {
+  const k = key.trim();
+  if (!k) return "";
+  if (k.length <= 8) return "****";
+  return `${k.slice(0, 3)}…${k.slice(-4)}`;
+}
+
+export function readSavedSearchKey(store: LibraryStore): string | null {
+  const raw = store.readJsonFile<{ apiKey?: unknown }>(searchConfigPath(store), {});
+  return typeof raw.apiKey === "string" && raw.apiKey.trim() ? raw.apiKey.trim() : null;
+}
+
+export function writeSavedSearchKey(store: LibraryStore, apiKey: string | null): void {
+  const path = searchConfigPath(store);
+  if (!apiKey) {
+    store.writeJsonFile(path, {}, true);
+    return;
+  }
+  store.writeJsonFile(path, { apiKey: apiKey.trim() }, true);
+}
+
+/** 对外只返回状态与掩码，绝不返回完整 Key。 */
+export function searchKeyStatus(env: NodeJS.ProcessEnv, store: LibraryStore): MaterialSearchKeyStatus {
+  const envKey = env.DEEPSEEK_SEARCH_KEY?.trim();
+  if (env.MATERIAL_SEARCH_URL?.trim()) {
+    return { hasKey: true, keyPreview: "（由环境变量 MATERIAL_SEARCH_URL 指定）", source: "env" };
+  }
+  if (envKey) return { hasKey: true, keyPreview: maskKey(envKey), source: "env" };
+  const saved = readSavedSearchKey(store);
+  if (saved) return { hasKey: true, keyPreview: maskKey(saved), source: "saved" };
+  return { hasKey: false, keyPreview: "", source: "none" };
+}
+
 export interface HttpSearchAdapterConfig {
   /** 检索服务地址。约定：GET endpoint?q=...&count=...，返回 {"results":[{title,url,snippet?,sourceType?}]} */
   endpoint: string;
@@ -225,13 +269,13 @@ export const MIN_RELEVANCE = 1.5;
  * 从环境变量构造适配器；未配置时返回 null，由调用方给出明确提示。
  * - MATERIAL_SEARCH_URL 设置时使用通用 HTTP 适配器。
  * - 否则若给了 DEEPSEEK_SEARCH_KEY（专用于素材检索的 DeepSeek 官方 Key），使用 DeepSeek Search API。
- * - 再否则使用调用方传入的 DeepSeek 服务商 Key（仅当服务商是官方 DeepSeek 时）。
- * 注意：opencode 等网关的 Key 不能用于 api.deepseek.com，因此调用方必须只传 preset 为 deepseek 的 Key。
+ * - 再否则使用设置页保存的检索专用 Key。
+ * 注意：模型服务商的 Key（包括 opencode 网关的 Key）绝不用于检索。
  */
 export function materialAdapterFromEnv(
   env: NodeJS.ProcessEnv,
   fetchFn?: typeof fetch,
-  deepseekProviderKey?: string,
+  savedSearchKey?: string | null,
 ): MaterialSearchAdapter | null {
   const endpoint = env.MATERIAL_SEARCH_URL?.trim();
   if (endpoint) {
@@ -242,7 +286,7 @@ export function materialAdapterFromEnv(
       ...(fetchFn ? { fetchFn } : {}),
     });
   }
-  const key = (env.DEEPSEEK_SEARCH_KEY?.trim() || deepseekProviderKey?.trim() || "");
+  const key = (env.DEEPSEEK_SEARCH_KEY?.trim() || savedSearchKey?.trim() || "");
   if (key) {
     return createDeepSeekSearchAdapter({ apiKey: key, ...(fetchFn ? { fetchFn } : {}) });
   }
