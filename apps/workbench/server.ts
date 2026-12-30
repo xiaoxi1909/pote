@@ -414,6 +414,13 @@ async function handleApi(
       const primary = getProviderForRole(models, "spark");
       if (primary) selected = [primary];
     }
+    // Missing key is a configuration issue the author can fix, not a server fault.
+    if (selected.length === 0 || !selected.some((p) => isProviderConfigured(p))) {
+      sendJson(res, 400, {
+        error: "还没有已配置 API Key 的模型。请先在「多模型与品味」里填写至少一家模型（例如 DeepSeek V4.1 Flash）。",
+      });
+      return true;
+    }
 
     const race = await generateSparks(store, selected, {
       ...(body.seeds ? { seeds: body.seeds } : {}),
