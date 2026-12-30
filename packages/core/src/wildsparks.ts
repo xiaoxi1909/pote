@@ -907,9 +907,20 @@ export async function generateWildSparks(
       : 4;
     const score = rev ? (gateFailed ? Math.min(structuralAvg, 5) : structuralAvg) : 4;
     const killed = rev ? rev.killed || gateFailed : true;
-    let verdict = rev?.verdict ?? "责编漏审（默认毙）";
-    if (gateFailed) verdict = `${verdict}（五维未过：${failedDims.join("、")}）`;
-    if (rev?.evidence) verdict = `${verdict}｜据：「${rev.evidence.slice(0, 24)}」`;
+    // Build the verdict so that the gate note and the evidence quote are never
+    // cut; only the free-text judgement is shortened, with an explicit ellipsis.
+    // (Previously the whole string was sliced at 140 chars, which cut the
+    // evidence mid-sentence and left verdicts like "……否则债".)
+    const VERDICT_MAX = 180;
+    const gateNote = gateFailed ? `（五维未过：${failedDims.join("、")}）` : "";
+    const evidenceNote = rev?.evidence
+      ? `｜据：「${rev.evidence.length > 40 ? `${rev.evidence.slice(0, 40)}…` : rev.evidence}」`
+      : "";
+    const tail = `${gateNote}${evidenceNote}`;
+    const head = rev?.verdict ?? "责编漏审（默认毙）";
+    const room = Math.max(0, VERDICT_MAX - tail.length);
+    const headShort = head.length > room ? `${head.slice(0, Math.max(0, room - 1))}…` : head;
+    const verdict = `${headShort}${tail}`;
     return {
       id: randomUUID(),
       genre: a.genre,
@@ -943,7 +954,7 @@ export async function generateWildSparks(
       engine: a.engine,
       cost: a.cost,
       escalationAxis: a.escalationAxis,
-      verdict: verdict.slice(0, 140),
+      verdict,
       killed,
     };
   });
