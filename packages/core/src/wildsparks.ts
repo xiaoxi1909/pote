@@ -469,7 +469,10 @@ const LedgerBatchSchema = z.object({
       z.object({
         index: z.number().int().min(0),
         genre: capped(1, 20),
-        worldOrder: capped(10, 170),
+        // The prompt asks for a short, named borrowed container ("夜市", "青岚宗", "坊市"),
+        // which is legitimately 2-6 chars. A 10-char floor contradicted the prompt and
+        // failed whole batches on valid output, so the floor is 2 (non-empty) here.
+        worldOrder: capped(2, 170),
         boon: capped(6, 140),
         bane: capped(6, 140),
         witness: capped(4, 110),
