@@ -264,6 +264,9 @@ export {
   type MaterialItem,
   type MaterialSearchAdapter,
   type MaterialSearchHit,
+  MATERIAL_STATUSES,
+  isMaterialStatus,
+  type MaterialStatus,
   type MaterialSearchKeyStatus,
   type MaterialSourceType,
 } from "./materials.js";

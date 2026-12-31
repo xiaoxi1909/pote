@@ -23,6 +23,16 @@ export interface MaterialItem {
   /** 检索服务给出的相关度（0–3），没有则为 null。 */
   relevance: number | null;
   retrievedAt: string;
+  /** 审核状态：检索入库即为待审；只有通过的素材才会参与灵感生成。 */
+  status: MaterialStatus;
+  /** 审核时间（ISO），未审核为 null。 */
+  reviewedAt: string | null;
+}
+
+export const MATERIAL_STATUSES = ["pending", "approved", "rejected"] as const;
+export type MaterialStatus = (typeof MATERIAL_STATUSES)[number];
+export function isMaterialStatus(value: unknown): value is MaterialStatus {
+  return typeof value === "string" && (MATERIAL_STATUSES as readonly string[]).includes(value);
 }
 
 /** 适配器返回的原始结果，入库前必须经过 sanitizeHit。 */
@@ -92,6 +102,8 @@ export function sanitizeHit(
     sourceType: normalizeSourceType(hit.sourceType),
     relevance: normalizeRelevance(hit.rerankScore),
     retrievedAt,
+    status: "pending",
+    reviewedAt: null,
   };
 }
 
@@ -106,9 +118,31 @@ export class MaterialLibrary {
     return join(this.store.rootDir, "materials.json");
   }
 
-  list(): MaterialItem[] {
+  /** 读取全部素材。旧数据没有 status 字段的，一律视为待审，不会自动生效。 */
+  list(filter?: { status?: MaterialStatus }): MaterialItem[] {
     const raw = this.store.readJsonFile<unknown>(this.path, []);
-    return Array.isArray(raw) ? (raw as MaterialItem[]) : [];
+    const all = (Array.isArray(raw) ? (raw as Array<Partial<MaterialItem>>) : []).map(
+      (x) =>
+        ({
+          ...x,
+          status: isMaterialStatus(x.status) ? x.status : "pending",
+          reviewedAt: typeof x.reviewedAt === "string" ? x.reviewedAt : null,
+        }) as MaterialItem,
+    );
+    return filter?.status ? all.filter((x) => x.status === filter.status) : all;
+  }
+
+  /** 审核：只改状态，不删除。拒绝的素材保留，避免下次检索再次入库。 */
+  setStatus(id: string, status: MaterialStatus, now: string): MaterialItem | null {
+    const current = this.list();
+    const target = current.find((x) => x.id === id);
+    if (!target) return null;
+    const updated: MaterialItem = { ...target, status, reviewedAt: now };
+    this.store.writeJsonFile(
+      this.path,
+      current.map((x) => (x.id === id ? updated : x)),
+    );
+    return updated;
   }
 
   /** 去重后写入；返回本次新增的条目和被跳过的数量。 */
@@ -327,7 +361,8 @@ export async function searchAndStore(
  * 素材文本来自网页，这里显式声明它只是数据，并约束用法。
  */
 export function buildMaterialBlock(items: MaterialItem[], max = 5): string {
-  const picked = items.slice(0, max);
+  // 安全边界：只有通过审核的素材才能进入提示词，即使调用方传入了待审或拒绝的条目。
+  const picked = items.filter((x) => x.status === "approved").slice(0, max);
   if (picked.length === 0) return "";
   const lines = picked.map(
     (x) => `- [${x.sourceType}] ${x.title}｜${x.snippet || "（无摘要）"}｜来源：${x.url}`,

@@ -24,6 +24,7 @@ import {
   listAiTraces,
   InputError,
   MaterialLibrary,
+  isMaterialStatus,
   ModelOutputError,
   buildMaterialBlock,
   readSavedSearchKey,
@@ -302,7 +303,26 @@ async function handleApi(
 
   // Inspiration materials: list / search (adapter from env) / delete
   if (method === "GET" && pathname === "/api/materials") {
-    sendJson(res, 200, { items: new MaterialLibrary(store).list() });
+    const statusParam = new URL(req.url ?? "/", "http://localhost").searchParams.get("status");
+    const filter = statusParam && isMaterialStatus(statusParam) ? { status: statusParam } : undefined;
+    sendJson(res, 200, { items: new MaterialLibrary(store).list(filter) });
+    return true;
+  }
+
+  // 审核：待审 → 通过 / 拒绝；通过的可以撤回为待审。
+  const materialReviewMatch = pathname.match(/^\/api\/materials\/([^/]+)$/);
+  if (method === "PATCH" && materialReviewMatch) {
+    const body = await readJsonBody<{ status?: unknown }>(req);
+    if (!isMaterialStatus(body.status)) {
+      sendJson(res, 400, { error: "status 必须是 pending / approved / rejected 之一" });
+      return true;
+    }
+    const updated = new MaterialLibrary(store).setStatus(
+      decodeURIComponent(materialReviewMatch[1]!),
+      body.status,
+      new Date().toISOString(),
+    );
+    sendJson(res, updated ? 200 : 404, updated ? { item: updated } : { error: "素材不存在" });
     return true;
   }
 
