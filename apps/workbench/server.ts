@@ -22,7 +22,16 @@ import {
   humanizeChapter,
   isProviderConfigured,
   listAiTraces,
+  InputError,
+  MaterialLibrary,
+  isMaterialStatus,
+  ModelOutputError,
+  buildMaterialBlock,
+  readSavedSearchKey,
+  searchKeyStatus,
+  writeSavedSearchKey,
   loadModelsConfig,
+  materialAdapterFromEnv,
   mixSparks,
   pulseSparks,
   readRuntimeConfig,
@@ -31,6 +40,7 @@ import {
   rollSeeds,
   saveLaunchPackToStore,
   saveModelsConfig,
+  searchAndStore,
   suggestChapterDirections,
   suggestOpeningHooks,
   testProvider,
@@ -43,6 +53,7 @@ import {
   type SeedTriple,
   type SparkAudit,
   type SparkCard,
+  StateConflictError,
 } from "@novelos/core";
 
 const cfg = readRuntimeConfig();
@@ -290,6 +301,72 @@ async function handleApi(
     return true;
   }
 
+  // Inspiration materials: list / search (adapter from env) / delete
+  if (method === "GET" && pathname === "/api/materials") {
+    const statusParam = new URL(req.url ?? "/", "http://localhost").searchParams.get("status");
+    const filter = statusParam && isMaterialStatus(statusParam) ? { status: statusParam } : undefined;
+    sendJson(res, 200, { items: new MaterialLibrary(store).list(filter) });
+    return true;
+  }
+
+  // 审核：待审 → 通过 / 拒绝；通过的可以撤回为待审。
+  const materialReviewMatch = pathname.match(/^\/api\/materials\/([^/]+)$/);
+  if (method === "PATCH" && materialReviewMatch) {
+    const body = await readJsonBody<{ status?: unknown }>(req);
+    if (!isMaterialStatus(body.status)) {
+      sendJson(res, 400, { error: "status 必须是 pending / approved / rejected 之一" });
+      return true;
+    }
+    const updated = new MaterialLibrary(store).setStatus(
+      decodeURIComponent(materialReviewMatch[1]!),
+      body.status,
+      new Date().toISOString(),
+    );
+    sendJson(res, updated ? 200 : 404, updated ? { item: updated } : { error: "素材不存在" });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/materials/config") {
+    sendJson(res, 200, searchKeyStatus(process.env, store));
+    return true;
+  }
+
+  if (method === "PUT" && pathname === "/api/materials/config") {
+    const body = await readJsonBody<{ apiKey?: string; clear?: boolean }>(req);
+    if (body.clear === true) {
+      writeSavedSearchKey(store, null);
+    } else if (typeof body.apiKey === "string" && body.apiKey.trim()) {
+      writeSavedSearchKey(store, body.apiKey);
+    }
+    // 留空保存不覆盖原 Key。
+    sendJson(res, 200, searchKeyStatus(process.env, store));
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/materials/search") {
+    const body = await readJsonBody<{ query?: string; count?: number }>(req);
+    // 只使用检索专用 Key（环境变量或设置页保存），绝不复用模型服务商的 Key。
+    const adapter = materialAdapterFromEnv(process.env, undefined, readSavedSearchKey(store));
+    if (!adapter) {
+      sendJson(res, 400, { error: "未配置素材检索：请在设置页填写「素材检索 Key」，或设置环境变量 DEEPSEEK_SEARCH_KEY" });
+      return true;
+    }
+    try {
+      const result = await searchAndStore(adapter, new MaterialLibrary(store), String(body.query ?? ""), body.count ?? 5);
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "素材检索失败" });
+    }
+    return true;
+  }
+
+  const materialDeleteMatch = pathname.match(/^\/api\/materials\/([^/]+)$/);
+  if (method === "DELETE" && materialDeleteMatch) {
+    const removed = new MaterialLibrary(store).remove(decodeURIComponent(materialDeleteMatch[1]!));
+    sendJson(res, removed ? 200 : 404, removed ? { ok: true } : { error: "素材不存在" });
+    return true;
+  }
+
   // Wild Spark Blind-Box: orthogonal (Anchor x Twist) collisions -> independent cold cliché critic!
   if (method === "POST" && pathname === "/api/sparks/wild") {
     const body = await readJsonBody<{
@@ -301,6 +378,7 @@ async function handleApi(
       moodHint?: string;
       likedExamples?: string[];
       dislikedExamples?: string[];
+      materialIds?: string[];
     }>(req);
     const models = loadModelsConfig(store);
     const provider = getProviderForRole(models, "spark");
@@ -308,6 +386,11 @@ async function handleApi(
       sendJson(res, 400, { error: "请先配置并启用「构思火花」模型 API Key" });
       return true;
     }
+    // Optional inspiration materials chosen by the author (ids from the material library).
+    const pickedIds = new Set(body.materialIds ?? []);
+    const materialContext = pickedIds.size > 0
+      ? buildMaterialBlock(new MaterialLibrary(store).list().filter((x) => pickedIds.has(x.id)))
+      : "";
     // v8: independent critic — prefer the dedicated critic role, fall back to spark/draft.
     const criticProvider =
       getProviderForRole(models, "critic") ??
@@ -323,6 +406,7 @@ async function handleApi(
       ...(body.likedExamples?.length ? { likedExamples: body.likedExamples.slice(-3) } : {}),
       ...(body.dislikedExamples?.length ? { dislikedExamples: body.dislikedExamples.slice(-3) } : {}),
       ...(criticProvider !== provider ? { criticProvider } : {}),
+      ...(materialContext ? { materialContext } : {}),
     });
     sendJson(res, 200, result);
     return true;
@@ -412,6 +496,13 @@ async function handleApi(
     if (selected.length === 0) {
       const primary = getProviderForRole(models, "spark");
       if (primary) selected = [primary];
+    }
+    // Missing key is a configuration issue the author can fix, not a server fault.
+    if (selected.length === 0 || !selected.some((p) => isProviderConfigured(p))) {
+      sendJson(res, 400, {
+        error: "还没有已配置 API Key 的模型。请先在「多模型与品味」里填写至少一家模型（例如 DeepSeek V4.1 Flash）。",
+      });
+      return true;
     }
 
     const race = await generateSparks(store, selected, {
@@ -987,6 +1078,23 @@ const server = createServer(async (req, res) => {
       serveStatic(url.pathname, res);
     }
   } catch (err) {
+    // Business-state conflicts (stale revision, already-decided candidate) are
+    // client errors the author can act on, not server faults: report 409 and
+    // keep the stack out of the server log.
+    if (err instanceof StateConflictError) {
+      sendJson(res, 409, { error: err.message, code: err.code });
+      return;
+    }
+    // 作者输入问题 → 400；模型输出不合格 → 502（可重试，不是服务器故障）。
+    if (err instanceof InputError) {
+      sendJson(res, 400, { error: err.message });
+      return;
+    }
+    if (err instanceof ModelOutputError) {
+      console.error(`[${method} ${url.pathname}] model-output: ${err.message}`);
+      sendJson(res, 502, { error: err.message });
+      return;
+    }
     console.error(`[${method} ${url.pathname}]`, err);
     sendJson(res, 500, {
       error: (err as Error)?.message || "服务器内部错误",

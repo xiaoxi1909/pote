@@ -1,3 +1,4 @@
+import { InputError } from "./errors.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { callStructured, isProviderConfigured, type ModelProvider } from "./ai.js";
@@ -130,7 +131,7 @@ export async function distillFragment(
 ): Promise<DistillResult> {
   const text = rawFragment.trim();
   if (!text) {
-    throw new Error("请先粘贴一句真实碎片（新闻、行规、场面或感受）");
+    throw new InputError("请先粘贴一句真实碎片（新闻、行规、场面或感受）");
   }
   const userPrompt = [
     `请对下面这段碎片执行「去字面蒸馏」：`,

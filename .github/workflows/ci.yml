@@ -1,0 +1,48 @@
+name: CI
+
+# 反漂移门禁自动化：把原本只能靠人手动跑的 build / typecheck / test /
+# check-budget 挂到 GitHub Actions，让「表数 ≤ 10、环境变量 ≤ 3、core 纯净、
+# 单 Schema」等硬预算在每次 push 与 PR 上自动强制执行。
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, typecheck, test & budget gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          # 与 package.json 的 engines.node (>=22.13.0) 保持单一事实来源
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      # 顺序有依赖：check-budget 会读取 packages/core/dist 做运行时表数校验
+      - name: Build
+        run: npm run build
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Anti-drift budget gate
+        run: npm run check-budget

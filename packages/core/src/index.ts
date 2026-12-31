@@ -1,3 +1,5 @@
+export { InputError, ModelOutputError } from "./errors.js";
+export { stripInternalLabels } from "./wildsparks.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -38,6 +40,7 @@ export type { TableName } from "./schema.js";
 export {
   DEFAULT_TASTE_MD,
   LibraryStore,
+  StateConflictError,
   atomicWriteFile,
   countChars,
   sanitizeSegment,
@@ -242,3 +245,28 @@ export function readRuntimeConfig(
     allowHosts,
   };
 }
+
+export {
+  DEFAULT_SOURCE_LABEL,
+  MIN_RELEVANCE,
+  MaterialLibrary,
+  buildMaterialBlock,
+  createDeepSeekSearchAdapter,
+  createHttpSearchAdapter,
+  materialAdapterFromEnv,
+  materialIdFromUrl,
+  readSavedSearchKey,
+  searchKeyStatus,
+  writeSavedSearchKey,
+  normalizeMaterialUrl,
+  sanitizeHit,
+  searchAndStore,
+  type MaterialItem,
+  type MaterialSearchAdapter,
+  type MaterialSearchHit,
+  MATERIAL_STATUSES,
+  isMaterialStatus,
+  type MaterialStatus,
+  type MaterialSearchKeyStatus,
+  type MaterialSourceType,
+} from "./materials.js";

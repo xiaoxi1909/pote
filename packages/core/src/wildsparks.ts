@@ -469,7 +469,10 @@ const LedgerBatchSchema = z.object({
       z.object({
         index: z.number().int().min(0),
         genre: capped(1, 20),
-        worldOrder: capped(10, 170),
+        // The prompt asks for a short, named borrowed container ("夜市", "青岚宗", "坊市"),
+        // which is legitimately 2-6 chars. A 10-char floor contradicted the prompt and
+        // failed whole batches on valid output, so the floor is 2 (non-empty) here.
+        worldOrder: capped(2, 170),
         boon: capped(6, 140),
         bane: capped(6, 140),
         witness: capped(4, 110),
@@ -623,6 +626,32 @@ export function wildSparkSlotPlan(slot: number): { ruleType: string; seatKind: s
   };
 }
 
+
+/**
+ * 清除内部编号（如「路3」「路 1：」）。这些编号只用于提示词内部分类，
+ * 不应出现在作者可见的字段里。模型偶尔会把它们照抄出来，这里做兜底。
+ */
+const INTERNAL_LABEL_RE = /路\s*[1-6](?![0-9])[：:、，,\s]*/g;
+export function stripInternalLabels(text: string): { text: string; hit: boolean } {
+  const hit = INTERNAL_LABEL_RE.test(text);
+  INTERNAL_LABEL_RE.lastIndex = 0;
+  return { text: hit ? text.replace(INTERNAL_LABEL_RE, "") : text, hit };
+}
+
+function scrubCard(item: FreeSpark): { card: FreeSpark; hits: string[] } {
+  const hits: string[] = [];
+  const card = { ...item } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(card)) {
+    if (typeof value !== "string") continue;
+    const cleaned = stripInternalLabels(value);
+    if (cleaned.hit) {
+      hits.push(key);
+      card[key] = cleaned.text.trim() || value;
+    }
+  }
+  return { card: card as unknown as FreeSpark, hits };
+}
+
 export async function generateWildSparks(
   provider: ModelProvider,
   options: {
@@ -640,6 +669,8 @@ export async function generateWildSparks(
     dislikedExamples?: string[];
     /** Independent critic provider (falls back to `provider`). */
     criticProvider?: ModelProvider;
+    /** 外部素材块（见 buildMaterialBlock），仅作灵感参考。 */
+    materialContext?: string;
   },
 ): Promise<WildSparkResult> {
   if (!isProviderConfigured(provider)) {
@@ -669,6 +700,7 @@ export async function generateWildSparks(
       ? `\n【作者亲手毙掉的卡（避开这些毛病）】\n${options.dislikedExamples.slice(-3).map((x) => `- ${x.slice(0, 160)}`).join("\n")}`
       : "";
   const moodBlock = options.moodHint?.trim() ? `\n【作者口味提示】${options.moodHint.trim()}` : "";
+  const materialBlock = options.materialContext?.trim() ? `\n${options.materialContext.trim()}` : "";
 
   // v12.1: 句型与主角处境由代码排表下发（盒级多样性不能指望模型跨批自律：
   // v12 首盒汇率型出现 4 次、处境全是底层小人物，就是反证）。
@@ -695,6 +727,7 @@ export async function generateWildSparks(
       likedBlock,
       dislikedBlock,
       moodBlock,
+      materialBlock,
       avoidBlock,
       `\n【本批计划（照单执行，不许自选）】\n${Array.from({ length: n }, (_, i) => { const pl = planForSlot(b * batchSize + i); return `第${i}颗：句型=${pl.ruleType}，主角处境=${pl.seatKind}`; }).join("\n")}`,
       `\n请先交本批 ${n} 条真脑洞种子（赛道在下列清单内自选）：${activeGenres.join("、")}。每颗给齐三字段：主角规则句(谁+具体条件/价格/数字+必得什么) + 半条限制(成功执行时也咬人的只能/必须/否则) + 重复循环(主角亲手反复做、对象会不断补充的动作)。第 i 颗的句型与主角处境必须服从上方计划。`,
@@ -721,6 +754,7 @@ export async function generateWildSparks(
       likedBlock,
       dislikedBlock,
       moodBlock,
+      materialBlock,
       avoidBlock,
       seedText,
       `\n请围绕冻结种子逐条补账本（编号一一对应）：${activeGenres.join("、")}。worldOrder 只借一句话现成底座，boon=规则兑现、bane=半条限制如何咬人，再用底座现成角色定见证者、资产总账、对手利益与主角处境。`,
@@ -753,6 +787,7 @@ export async function generateWildSparks(
       likedBlock,
       dislikedBlock,
       moodBlock,
+      materialBlock,
       `\n请按冻结种子+账本派生 ${ledgers.length} 条火种卡：引擎=重复循环的操作化，代价=半条限制按章咬人，升级轴写循环被现成势力接住放大，首章动作带见证者反应。`,
       `\n返回严格 JSON：{"sparks":[...]}，index 与账本一致。`,
     ]
@@ -791,7 +826,11 @@ export async function generateWildSparks(
         spark: sp.spark.trim(),
         firstAction: sp.firstAction.trim(),
       };
-      collected.push(item);
+      const scrubbed = scrubCard(item);
+      if (scrubbed.hits.length > 0) {
+        console.warn(`[wild] 已清除内部编号，字段：${scrubbed.hits.join(",")}，卡片：${item.hookLabel}`);
+      }
+      collected.push(scrubbed.card);
       avoidAngles.push(
         `${item.hookLabel}｜规则（${item.ruleType}）：${item.brainholeRule.slice(0, 30)}｜限制：${item.halfRule.slice(0, 18)}｜循环：${item.repeatLoop.slice(0, 18)}｜见证者：${item.witness.slice(0, 18)}｜资产：${item.assetLedger.slice(0, 18)}：${item.engine.slice(0, 24)}`,
       );
@@ -907,9 +946,20 @@ export async function generateWildSparks(
       : 4;
     const score = rev ? (gateFailed ? Math.min(structuralAvg, 5) : structuralAvg) : 4;
     const killed = rev ? rev.killed || gateFailed : true;
-    let verdict = rev?.verdict ?? "责编漏审（默认毙）";
-    if (gateFailed) verdict = `${verdict}（五维未过：${failedDims.join("、")}）`;
-    if (rev?.evidence) verdict = `${verdict}｜据：「${rev.evidence.slice(0, 24)}」`;
+    // Build the verdict so that the gate note and the evidence quote are never
+    // cut; only the free-text judgement is shortened, with an explicit ellipsis.
+    // (Previously the whole string was sliced at 140 chars, which cut the
+    // evidence mid-sentence and left verdicts like "……否则债".)
+    const VERDICT_MAX = 180;
+    const gateNote = gateFailed ? `（五维未过：${failedDims.join("、")}）` : "";
+    const evidenceNote = rev?.evidence
+      ? `｜据：「${rev.evidence.length > 40 ? `${rev.evidence.slice(0, 40)}…` : rev.evidence}」`
+      : "";
+    const tail = `${gateNote}${evidenceNote}`;
+    const head = rev?.verdict ?? "责编漏审（默认毙）";
+    const room = Math.max(0, VERDICT_MAX - tail.length);
+    const headShort = head.length > room ? `${head.slice(0, Math.max(0, room - 1))}…` : head;
+    const verdict = `${headShort}${tail}`;
     return {
       id: randomUUID(),
       genre: a.genre,
@@ -943,7 +993,7 @@ export async function generateWildSparks(
       engine: a.engine,
       cost: a.cost,
       escalationAxis: a.escalationAxis,
-      verdict: verdict.slice(0, 140),
+      verdict,
       killed,
     };
   });

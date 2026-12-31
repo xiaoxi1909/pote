@@ -19,6 +19,9 @@ import {
   saveBrowserKey,
 } from "./browser-ai";
 import { DirectorView } from "./DirectorView";
+import { MaterialSearchSettings } from "./MaterialSearchSettings";
+import { MaterialReviewPanel } from "./MaterialReviewPanel";
+import { MaterialPicker } from "./MaterialPicker";
 import { TraceDrawer } from "./TraceDrawer";
 import {
   api,
@@ -169,6 +172,7 @@ export function App() {
     );
   };
   const [wildBusy, setWildBusy] = useState(false);
+  const [selectedMaterialIds, setSelectedMaterialIds] = useState<string[]>([]);
   const [wildResult, setWildResult] = useState<{
     fresh: Array<{
       id: string;
@@ -699,6 +703,7 @@ export function App() {
             selectedEmotions.length > 0 ? `偏好情绪方向：${selectedEmotions.join("、")}（仅倾向，不要硬凑）` : "",
             selectedBrainholeModes.length > 0 ? `偏好打开方式：${selectedBrainholeModes.join("、")}（仅倾向）` : "",
           ].filter(Boolean).join("；") || undefined,
+          ...(selectedMaterialIds.length > 0 ? { materialIds: selectedMaterialIds } : {}),
           ...(wildLiked.length > 0 ? { likedExamples: wildLiked.slice(-3) } : {}),
           ...(wildDisliked.length > 0 ? { dislikedExamples: wildDisliked.slice(-3) } : {}),
         }),
@@ -1742,6 +1747,13 @@ export function App() {
               )}
             </section>
 
+            <MaterialPicker
+              directMode={directMode}
+              selectedIds={selectedMaterialIds}
+              onChange={setSelectedMaterialIds}
+              onNotify={(text, kind) => showToast(text, kind)}
+            />
+
             <section className="seed-panel">
               {/* 4 True Entry Doors */}
               <div className="control-row" style={{ gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
@@ -2587,6 +2599,8 @@ export function App() {
         {/* ==================== TAB 3: SETTINGS ==================== */}
         {tab === "settings" && draftModels && state && (
           <div className="settings-grid">
+            <MaterialSearchSettings directMode={directMode} onNotify={(text, kind) => showToast(text, kind)} />
+            <MaterialReviewPanel directMode={directMode} onNotify={(text, kind) => showToast(text, kind)} />
             <section className="panel">
               <div className="control-row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
                 <h3 style={{ margin: 0 }}>多家模型 API 配置（OpenAI 兼容）</h3>

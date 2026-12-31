@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   LibraryStore,
   SCHEMA_VERSION,
+  StateConflictError,
   TABLE_NAMES,
   VOICE_PRESETS,
   analyzeChapterCraft,
@@ -1264,6 +1265,50 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(gated?.marketScore).toBe(9); // 市场9分也救不了主动度塌房
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    }
+  });
+
+  it("decides a candidate exactly once: repeat accept/reject is a state conflict and never double-writes the ledger", () => {
+    const store = new LibraryStore(createTempDir());
+    try {
+      const book = store.createBook({ title: "账本守恒测试", genre: "都市脑洞" });
+      const ch = store.createChapter(book.slug, { title: "第一章", content: "他拾得一张时间券。" });
+      const cand = store.addCandidate(book.slug, {
+        chapterId: ch.id,
+        type: "event",
+        payload: { kind: "gain", action: "拾得时间券", outcome: "获得一天寿命" },
+        quoteAnchor: "拾得一张时间券",
+      });
+
+      const first = store.resolveCandidate(book.slug, cand.id, "accepted");
+      expect(first.event?.seq).toBe(1);
+      expect(store.getBookDetail(book.slug)!.events.length).toBe(1);
+
+      // Re-accepting must not append a second fact.
+      expect(() => store.resolveCandidate(book.slug, cand.id, "accepted")).toThrow(StateConflictError);
+      // Flipping an accepted candidate to rejected must be refused, leaving the ledger intact.
+      expect(() => store.resolveCandidate(book.slug, cand.id, "rejected", "改主意")).toThrow(StateConflictError);
+
+      const detail = store.getBookDetail(book.slug)!;
+      expect(detail.events.length).toBe(1);
+      expect(detail.candidates.find((c) => c.id === cand.id)?.status).toBe("accepted");
+    } finally {
+      store.closeAll();
+    }
+  });
+
+  it("rejects a stale chapter revision with StateConflictError (maps to 409, not 500)", () => {
+    const store = new LibraryStore(createTempDir());
+    try {
+      const book = store.createBook({ title: "乐观锁测试", genre: "都市脑洞" });
+      const ch = store.createChapter(book.slug, { title: "第一章", content: "初稿" });
+      store.saveChapter(book.slug, ch.id, { content: "新稿", expectedRev: ch.rev, source: "manual" });
+      expect(() =>
+        store.saveChapter(book.slug, ch.id, { content: "陈旧覆盖", expectedRev: ch.rev, source: "manual" }),
+      ).toThrow(StateConflictError);
+      expect(store.getBookDetail(book.slug)!.chapters[0]!.rev).toBe(2);
+    } finally {
+      store.closeAll();
     }
   });
 
