@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./types";
+import { MaterialReviewPanel } from "./MaterialReviewPanel";
 
 // 灵感页的素材选择器：只能勾选「已通过」的素材，勾选结果随野火种盲盒一起发送。
 // 搜索得到的新素材先进入待审，需要到「设置 → 素材审核」里通过。
@@ -41,7 +42,32 @@ interface Props {
   };
 }
 
+const GENRE_OPTIONS = [
+  "都市脑洞",
+  "都市高武",
+  "玄幻脑洞",
+  "仙侠修真",
+  "悬疑灵异",
+  "科幻末世",
+  "历史架空",
+  "轻喜剧日常",
+] as const;
+
 export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, autoContext }: Props) {
+  // 题材选择就放在素材区头部（不再要跑去盲盒区找）；默认同步页面赛道勾选，本地区改后不再被覆盖。
+  const contextGenresKey = (autoContext?.genres ?? []).join("、");
+  const [localGenres, setLocalGenres] = useState<string[]>(() => autoContext?.genres?.length ? [...autoContext.genres] : ["玄幻脑洞"]);
+  const [genresTouched, setGenresTouched] = useState(false);
+  useEffect(() => {
+    if (!genresTouched && contextGenresKey) {
+      setLocalGenres(contextGenresKey.split("、").filter(Boolean));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contextGenresKey]);
+  const toggleLocalGenre = (g: string) => {
+    setGenresTouched(true);
+    setLocalGenres((prev) => (prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g]));
+  };
   const [approved, setApproved] = useState<Material[]>([]);
   const [pending, setPending] = useState<Material[]>([]);
   const [autoBusy, setAutoBusy] = useState(false);
@@ -99,7 +125,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
         "/api/materials/auto-search",
         {
           method: "POST",
-          body: JSON.stringify({ ...(autoContext ?? {}), countPerQuery: 5 }),
+          body: JSON.stringify({ ...(autoContext ?? {}), genres: localGenres, countPerQuery: 5 }),
         },
       );
       onNotify(
@@ -174,6 +200,26 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
       ) : (
         open && (
           <>
+            <div className="control-row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+              <span style={{ fontSize: 12, color: "var(--ink-soft)", fontWeight: 600 }}>检索题材：</span>
+              {GENRE_OPTIONS.map((g) => {
+                const active = localGenres.includes(g);
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    className="chip"
+                    style={active ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)", fontWeight: 600 } : undefined}
+                    onClick={() => toggleLocalGenre(g)}
+                  >
+                    {active ? "✓ " : ""}{g}
+                  </button>
+                );
+              })}
+              <span style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>
+                {localGenres.length > 0 ? `已选：${localGenres.join(" / ")}（可多选，决定自动检索词）` : "未选题材：只按口味与通用词检索"}
+              </span>
+            </div>
             <div style={{ marginBottom: 8 }}>
               <button className="btn btn-sm btn-primary" disabled={autoBusy} onClick={() => void autoSearch()}>
                 {autoBusy ? "自动检索中…" : "自动找素材（按当前赛道＋口味，不用填词）"}
@@ -253,9 +299,15 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                 ))}
               </div>
             )}
-            <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 0 }}>
+            <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 8 }}>
               素材只作灵感参考，不照搬原文。勾选后会随下一次盲盒一起使用。
             </p>
+            <details>
+              <summary style={{ fontSize: 12, cursor: "pointer", color: "var(--ink-faint)" }}>全部素材审核（待审 / 已通过 / 已拒绝，可撤回）</summary>
+              <div style={{ marginTop: 8 }}>
+                <MaterialReviewPanel directMode={directMode} onNotify={onNotify} onChanged={() => void load()} />
+              </div>
+            </details>
           </>
         )
       )}

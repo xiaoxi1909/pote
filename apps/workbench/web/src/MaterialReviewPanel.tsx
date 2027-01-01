@@ -27,9 +27,11 @@ const TABS: Array<{ key: Status; label: string }> = [
 interface Props {
   directMode: boolean;
   onNotify: (text: string, kind?: "info" | "error") => void;
+  /** 审核状态变化后通知宿主刷新（如素材区列表）。 */
+  onChanged?: () => void;
 }
 
-export function MaterialReviewPanel({ directMode, onNotify }: Props) {
+export function MaterialReviewPanel({ directMode, onNotify, onChanged }: Props) {
   const [tab, setTab] = useState<Status>("pending");
   const [items, setItems] = useState<Material[]>([]);
   const [counts, setCounts] = useState<Record<Status, number>>({ pending: 0, approved: 0, rejected: 0 });
@@ -62,6 +64,7 @@ export function MaterialReviewPanel({ directMode, onNotify }: Props) {
         body: JSON.stringify({ status }),
       });
       await load();
+      onChanged?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "审核失败", "error");
     } finally {
@@ -70,7 +73,7 @@ export function MaterialReviewPanel({ directMode, onNotify }: Props) {
   };
 
   return (
-    <section className="panel" style={{ gridColumn: "1 / -1" }}>
+    <section className="panel">
       <h3 style={{ marginTop: 0 }}>素材审核</h3>
       <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
         检索结果默认待审。只有「已通过」的素材会参与灵感生成；拒绝的素材会保留记录，不会再次入库。
