@@ -854,3 +854,40 @@ describe("materials: flashes must start from a genre scarcity node (node-first, 
     expect(out[2]!.nodeRisk).toBe(true);
   });
 });
+
+describe("materials: xuanhuan flashes must pick a sub-genre base pack (v1)", () => {
+  const card = {
+    id: "gap-pack",
+    label: "没天赋没资源",
+    desire: "想变强出头",
+    resistance: "没天赋没资源，努力不值钱",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "再努力也没用", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("xuanhuan genre block injects all six subpacks and requires cross-subpack coverage", () => {
+    const { system } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
+    for (const name of ["宗门修仙", "武道王朝", "家族修仙", "御兽召唤", "领主种田", "禁区神魔"]) {
+      expect(system).toContain(name);
+    }
+    expect(system).toContain("契约位天生定死");
+    expect(system).toContain("子范式包");
+    expect(system).toContain("6 条至少覆盖 3 个不同子范式");
+    expect(system).toContain("node 字段以子范式名开头");
+  });
+
+  it("a node tagged with its sub-genre name and a locked scarcity passes node risk", () => {
+    const out = sanitizeGapFlashes([
+      {
+        flash: "沉睡一年，寿命涨一年",
+        node: "宗门修仙·寿元由境界定死——天道垄断，凡人八十岁锁死",
+        rule: "r", exit: "e", reskin: "阶段二改做行走，麻烦换到势力",
+        mechanism: "长生系统绑定其灵魂，只有宿主能沉睡增寿",
+        derivation: "d",
+      },
+    ], card);
+    expect(out[0]!.nodeRisk).toBe(false);
+    expect(out[0]!.node).toContain("宗门修仙");
+  });
+});
