@@ -15,6 +15,7 @@ import {
   deepReadMaterial,
   extractStructureHeuristic,
   htmlToText,
+  sanitizeStructure,
   createDeepSeekSearchAdapter,
   createHttpSearchAdapter,
   materialAdapterFromEnv,
@@ -673,5 +674,25 @@ describe("materials: gap flashes must carry a sustainability engine", () => {
     expect(out[0]!.engine).toContain("圈占");
     expect(out[0]!.cost).toContain("第十次");
     expect(out[0]!.derivation).toContain("休息就没钱");
+  });
+});
+
+describe("materials: underlying desires are a built-in taxonomy, not discovered", () => {
+  it("sanitize accepts only the eight universal desires", () => {
+    const ok = sanitizeStructure({ desire: "x", underlyingDesire: "安全" });
+    expect(ok.underlyingDesire).toBe("安全");
+    const bad = sanitizeStructure({ desire: "x", underlyingDesire: "暴富" });
+    expect(bad.underlyingDesire).toBeUndefined();
+    const missing = sanitizeStructure({ desire: "x" });
+    expect(missing.underlyingDesire).toBeUndefined();
+  });
+
+  it("flash prompt states the taxonomy is fixed and materials supply action+trouble", () => {
+    const { system } = buildGapFlashPrompt({
+      id: "gap-tax", label: "l", desire: "d", resistance: "r", strength: 1, sourceIds: ["x"],
+      evidence: [{ quote: "q", url: "https://x.com", date: NOW, itemId: "x" }],
+    }, ["玄幻脑洞"]);
+    expect(system).toContain("安全/自主/自由/公平/变强/拥有/被认可/归属");
+    expect(system).toContain("不要从素材里'发现'欲望");
   });
 });

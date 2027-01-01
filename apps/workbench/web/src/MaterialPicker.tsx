@@ -34,6 +34,7 @@ interface GapCardPreview {
   id: string;
   label: string;
   desire: string;
+  underlyingDesire?: string;
   resistance: string;
   strength: number;
   evidence: Array<{ quote: string; url: string; date: string }>;
@@ -411,6 +412,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                     <div key={c.id} className="provider-card" style={{ margin: 0, padding: "8px 10px", fontSize: 12.5 }}>
                       <div>
                         <strong>渴望：</strong>{c.desire || "（未抽出）"}
+                        {c.underlyingDesire ? <span style={{ color: "var(--ink-faint)" }}> ｜底层欲望：{c.underlyingDesire}</span> : null}
                         <span style={{ color: "var(--ink-faint)" }}> ｜{c.strength} 条来源</span>
                       </div>
                       <div><strong>阻力：</strong>{c.resistance || c.label}</div>
