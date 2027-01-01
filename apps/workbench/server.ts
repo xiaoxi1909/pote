@@ -382,7 +382,7 @@ async function handleApi(
     } catch { /* 无请求体时按未指定题材处理 */ }
     try {
       const flashes = await generateGapFlashes(provider, card, genres);
-      console.log(`[gap-flash] ok card=${card.id} genres=${genres.join("、") || "(未指定)"} flashes=${flashes.length} weakSustainability=${flashes.filter((f) => f.sustainabilityRisk).length}`);
+      console.log(`[gap-flash] ok card=${card.id} genres=${genres.join("、") || "(未指定)"} flashes=${flashes.length} weakSustainability=${flashes.filter((f) => f.sustainabilityRisk).length} weakMechanism=${flashes.filter((f) => f.mechanismRisk).length}`);
       sendJson(res, 200, { card, flashes, genres });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "闪念生成失败";

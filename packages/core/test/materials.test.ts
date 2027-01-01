@@ -750,3 +750,59 @@ describe("materials: gap flashes need exit ticket and action reskin, not bitter 
     expect(out.every((f) => f.sustainabilityRisk)).toBe(true);
   });
 });
+
+describe("materials: flash mechanism must name a granter and an exclusivity condition", () => {
+  const card = {
+    id: "gap-mech",
+    label: "被挑拣落榜",
+    desire: "想被认可，得到体面名分",
+    resistance: "被人挑拣，努力难撼",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "再努力也没用", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("prompt requires the three mechanism questions and bans ownerless grants", () => {
+    const { system } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
+    expect(system).toContain("机制三问");
+    expect(system).toContain("谁发的");
+    expect(system).toContain("为什么只对主角生效");
+    expect(system).toContain("换个无名路人做同一动作");
+    expect(system).toContain("无主发放");
+    expect(system).toContain("长在主角身上");
+    expect(system).toContain('"mechanism"');
+  });
+
+  it("flags the ancestral-hall kneeling flash (no granter, no exclusivity) as mechanism risk", () => {
+    const out = sanitizeGapFlashes([
+      {
+        flash: "在祠堂跪坐一炷香，香灰落地即封你为执事",
+        rule: "每坐一炷香，香灰落一枚；落满三枚得执事印，当场可支使杂役",
+        exit: "攒满九枚香灰解锁执事，改做执事派活取代跪坐",
+        reskin: "阶段二改做执事派活，麻烦从生存换到身份；阶段三改做执事裁杂役，麻烦再换到势力",
+        derivation: "逃避被裁无位→坐香得灰即封执事；得到被认可→执事印当场到手",
+      },
+      {
+        flash: "每日正常劳作，午夜结算多一个词条",
+        rule: "每天捕鱼练功，午夜按当日行为结算，词条长在身上增力",
+        exit: "词条合成到三阶解锁新行为，改做搏杀取代捕鱼",
+        reskin: "阶段二改做练武，麻烦从生存换到身份；阶段三改做搏杀，麻烦再换到势力",
+        "机制": "每日结算系统绑定其灵魂，只有宿主一人能午夜结算得词条",
+        derivation: "逃避被挑拣→词条在身；得到被认可→力气到账引人侧目",
+      },
+    ], card);
+    expect(out).toHaveLength(2);
+    expect(out[0]!.mechanismRisk).toBe(true);
+    expect(out[1]!.mechanismRisk).toBe(false);
+    expect(out[1]!.mechanism).toContain("绑定");
+  });
+
+  it("a granter without exclusivity is still a risk (any passer-by could farm it)", () => {
+    const out = sanitizeGapFlashes([
+      { flash: "敲一下铜钟，宗门榜上立刻挂出你的名字", mechanism: "宗门长老负责发放令牌，按钟声登记名册" },
+      { flash: "过外门大考者得宗门令", mechanism: "青阳宗长老以宗门令授予，只有通过外门大考者可得" },
+    ], card);
+    expect(out[0]!.mechanismRisk).toBe(true);
+    expect(out[1]!.mechanismRisk).toBe(false);
+  });
+});
