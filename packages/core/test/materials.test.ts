@@ -875,6 +875,8 @@ describe("materials: xuanhuan flashes must pick a sub-genre base pack (v1)", () 
     expect(system).toContain("子范式包");
     expect(system).toContain("6 条至少覆盖 3 个不同子范式");
     expect(system).toContain("node 字段以子范式名开头");
+    expect(system).toContain("按锁的类型选工具");
+    expect(system).toContain("充值=付现即时到账无视品级配给");
   });
 
   it("a node tagged with its sub-genre name and a locked scarcity passes node risk", () => {
