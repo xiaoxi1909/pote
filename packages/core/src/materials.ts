@@ -810,6 +810,8 @@ export function buildAutoMaterialQueries(ctx: AutoMaterialContext): string[] {
 
 export interface GapFlash {
   flash: string;
+  /** 改写节点：所选题材底座里真稀缺、被垄断、普通人被铁律锁死的一个点（三元组简述）。先定节点，再选算子。 */
+  node: string;
   rule: string;
   /** 出口门票：攒满可计数阈值→解锁新身份/权限→改做新动作，旧动作可离开（长篇续航的关键）。 */
   exit: string;
@@ -826,6 +828,8 @@ export interface GapFlash {
   sustainabilityRisk: boolean;
   /** 缺授予者或缺排他条件时为 true（换个路人做同一动作也会发生＝无主发放/人人可刷）。 */
   mechanismRisk: boolean;
+  /** 节点只是职级/榜单等正常流动台阶、或缺稀缺/垄断/铁律信号时为 true（普通人本来就能走到，不算锁）。 */
+  nodeRisk: boolean;
   /** flash 超过 34 字（闪念应短而有画面，过长多半写成了说明书）。 */
   tooLong: boolean;
   /** 与来源文本双字组重叠过高时为 true（疑似复刻，作者慎用）。 */
@@ -842,7 +846,7 @@ export function buildGapFlashPrompt(card: MaterialGapCard, genres: string[] = []
         ...activeGenres.map((g) => {
           const e = findEngine(g);
           return e
-            ? `【${e.genre}】核心快感：${e.corePleasure}｜舞台：${e.worldFeel}｜切忌：${e.notThis}`
+            ? `【${e.genre}】核心快感：${e.corePleasure}｜舞台：${e.worldFeel}｜切忌：${e.notThis}${e.scarcitySeeds?.length ? `｜底座稀缺节点种子（仅启发、不是清单上限，须现场推导新的）：${e.scarcitySeeds.join("；")}` : ""}`
             : `【${g}】按题材名本身的世界观、舞台与爽点写，不要写成现代都市打工日常。`;
         }),
         "转译铁律：来源缺口里的具体名词（房子/账号/流量/流水/平台/摊位等）禁止原样进入新世界，必须换成题材内对应物（如玄幻里：收入→灵石供奉、粉丝→声望气运、房子→洞府传承席位、平台派单→宗门任务榜）；推导句写结构对应关系（如'休息即停流→闭关即断供'），不写名词对应。",
@@ -856,6 +860,7 @@ export function buildGapFlashPrompt(card: MaterialGapCard, genres: string[] = []
     "分层铁律：底层欲望是通用常量、只有八种（安全/自主/自由/公平/变强/拥有/被认可/归属），不要从素材里'发现'欲望——选一种，由缺口卡的原话短语锚定它；素材真正提供的是具体动作与麻烦。",
     "【欲望双半·缺一废稿】先拆欲望：逃避半＝免除/逆转阻力原话里那份痛（被卡在门外、被挑拣、停手断流……取缺口卡原词）；到账半＝渴望原话里的回报立刻到账。Y必须同时兑现两半：既免除那份痛，又让回报到账，且Y与到账半同物。只给牌照/名额/席位/名册这类资格、却无实际资源、权能或自由到账的，算只兑现半截，禁止输出；若Y是称号或名分，rule必须写清它附带的实际权能（能号令谁、免什么、调什么资源、能拒绝什么）。主角姿态可以懒，欲望结构必须完整。",
     "【禁苦刑兑换】禁止以跪、挨打、挨骂、忍痛、出丑、死撑、献祭资源为主要动作去换资格——动作本身是受辱或耗损、获益只是'被认作某人'，等于把主角钉死在苦动作上，不是灵感。除非Y当场逆转权力关系且出口立刻换动作，否则一律不许用这类动作。",
+    "【先定节点·不许跳步】写每条之前先推导节点：①从所选题材底座找出候选稀缺节点（这个世界什么最稀缺、决定生死地位？谁垄断它？普通人被哪条铁律挡住？写法：稀缺物——垄断者——普通人铁律）；②选一个与缺口卡痛点咬合的节点（逃避半的痛正对应这把锁，到账半的回报正是开锁的钥匙）；③再选与节点匹配的不可能类型/工具改写它（现代机制只是工具之一，其他类型如汇率重估、行为条件、身份错位、条件半反转、繁殖、选择架构、双锁、时间尺度、制度接盘同样合法）。禁止选职级/榜单/名额/席位这类正常流动台阶当节点——普通人熬资历本来就能走到，不算被锁死；节点必须由模型从底座现场推导，种子示例只是启发，禁止只复述种子。",
     "【机制三问·缺一废稿】每条必须用 mechanism 字段回答：①谁发的？点名一类存在（与主角绑定的系统/面板、血脉传承、契约、或有利可图的宗门/家族/商会/朝廷），禁止无主发放；②为什么只对主角生效？写清排他条件绑在主角身上哪一点（系统绑定/血脉标记/被选中/唯一资格……）。自检：换个无名路人做同一动作会发生同样的事吗？会，就判废——人人可刷的规则世界立刻崩坏；③发的是什么？必须是长在主角身上的能力、资源或身体变化，机构名位只能是后续余波，不能充当当场获益。反例：'在祠堂跪坐一炷香、香灰落地即封执事'——谁封的？为什么跪坐的人不都成执事？路人照做也会被封吗？禁止这类无主发放。",
     "翻转：渴望→即时获益Y；阻力→第一段门槛的来源（为什么别人做不到、主角起步难），不是终身枷锁；门槛会被出口突破，然后换一个维度再生。题材只换身份与场所的外衣，不换因果骨架。",
     "【长篇三段·硬要求】闪念只是入场券。每条必须另给三样，缺一不可：",
@@ -866,10 +871,10 @@ export function buildGapFlashPrompt(card: MaterialGapCard, genres: string[] = []
     "硬约束：1) 每条至少换两个变量——身份处境与规则载体，不得沿用来源行业与关键名词；2) flash≤30字且含具体动作动词，6条flash的动作动词互不重复；3) rule一句话≤45字，只写第一段（做X→攒进度→得Y，Y当场兑现双半），不要写被迫继续做X；4) derivation≤70字，须点名缺口卡渴望/阻力里的核心短语做锚点，按「逃避<阻力原词>→免除/逆转；得到<渴望原词>→<Y到账>」双半格式写，禁止用'稳定收入'这类空话、禁止硬配名词。",
     ...genreBlock,
     "生成 6 条，句型轮转（动作获益型/行为条件型/身份错位型/规则字面化型），且至少两条不是'做动作得资源'型（用身份错位或状态反转）；宁可短而空灵，不要长而周全。",
-    "【输出前自检】逐条检查并当场重写不合格条目：双半都兑现？旧动作能离开？三段动词互不重复？麻烦换维度而非加码？flash有具体动作与画面？任一为否，不得输出该条。",
+    "【输出前自检】逐条检查并当场重写不合格条目：双半都兑现？改写的节点是底座里真稀缺真锁死的吗（不是职级/榜单等正常台阶，普通人本来够得着吗）？旧动作能离开？三段动词互不重复？麻烦换维度而非加码？flash有具体动作与画面？任一为否，不得输出该条。",
     "【输出契约·铁律】只输出一个 JSON 对象，顶层键必须且只能是小写英文 flashes（禁止用 cards/items/闪念列表 等任何其它包装键），结构严格如下：",
-    "{\"flashes\":[{\"flash\":\"一句话闪念（≤30字）\",\"rule\":\"第一段循环（≤45字）\",\"exit\":\"出口门票：攒满<阈值>解锁<新身份>，改做<新动作>取代旧动作（≤70字）\",\"reskin\":\"动作换皮：阶段二改做<动作>麻烦换到<维度>；阶段三改做<动作>（≤70字）\",\"mechanism\":\"机制三问：<谁发的>，<为什么只对主角生效>（≤60字）\",\"cost\":\"代价曲线：升到<阶>交出<旧物/关系/记忆/自由>（≤60字）\",\"derivation\":\"逃避<阻力原词>→免除/逆转；得到<渴望原词>→<到账>（≤70字）\"}]}",
-    "每条的键必须且只能是小写英文 flash、rule、exit、reskin、mechanism、cost、derivation，值必须是字符串；禁止中文键名、禁止 Markdown、禁止任何解释文字。输入里的缺口卡术语（cards/渴望/阻力）只是内容，不是输出键名。",
+    "{\"flashes\":[{\"flash\":\"一句话闪念（≤30字）\",\"node\":\"改写节点：<稀缺物>——<垄断者>——<普通人铁律简述，≤45字>\",\"rule\":\"第一段循环（≤45字）\",\"exit\":\"出口门票：攒满<阈值>解锁<新身份>，改做<新动作>取代旧动作（≤70字）\",\"reskin\":\"动作换皮：阶段二改做<动作>麻烦换到<维度>；阶段三改做<动作>（≤70字）\",\"mechanism\":\"机制三问：<谁发的>，<为什么只对主角生效>（≤60字）\",\"cost\":\"代价曲线：升到<阶>交出<旧物/关系/记忆/自由>（≤60字）\",\"derivation\":\"逃避<阻力原词>→免除/逆转；得到<渴望原词>→<到账>（≤70字）\"}]}",
+    "每条的键必须且只能是小写英文 flash、node、rule、exit、reskin、mechanism、cost、derivation，值必须是字符串；禁止中文键名、禁止 Markdown、禁止任何解释文字。输入里的缺口卡术语（cards/渴望/阻力）只是内容，不是输出键名。",
   ].join("\n");
   const user = [
     `底层欲望标签（通用八选一，这张卡抽取时选定的，优先锚定；与证据不符时可换一种并在推导中点名）：${card.underlyingDesire ?? "（未标注，从八种里选与证据最贴的一种）"}`,
@@ -899,6 +904,7 @@ const GAP_FLASH_ALIASES = {
   exit: ["exit", "出口", "出口门票", "退出门票", "晋级门票", "跃迁门票", "stageExit", "nextStage"],
   reskin: ["reskin", "动作换皮", "换皮", "后续动作", "阶段动作", "升级动作", "actionUpgrade", "stageActions"],
   mechanism: ["mechanism", "机制", "授予者", "发放者", "排他条件", "谁发的", "grantSource", "exclusivity"],
+  node: ["node", "节点", "稀缺节点", "改写节点", "scarcityNode", "targetNode"],
   cost: ["cost", "代价", "成本", "代价曲线", "代价递增", "price"],
 } as const;
 
@@ -972,6 +978,22 @@ export function gapFlashMechanismRisk(f: Pick<GapFlash, "mechanism">): boolean {
   return !m || !GAP_FLASH_GRANT_SIGNAL.test(m) || !GAP_FLASH_EXCLUSIVE_SIGNAL.test(m);
 }
 
+const GAP_FLASH_NODE_LOCK_SIGNAL = /(定死|天生|不可学|学不了|买不到|够不着|压死|锁死|铁律|永远|没资格|断流|归零|隔绝|寸步难行|定终身)/;
+const GAP_FLASH_NODE_SCARCITY_SIGNAL = /(稀缺|垄断|定死|天生|不可|买不到|够不着|锁|铁律|压死|分配|定级|资格|门槛|被挡|够不到|被卡|学不了)/;
+const GAP_FLASH_NODE_LADDER_SIGNAL = /(职级|职位|榜单|名册|席位|名额|官职|排名)/;
+
+/**
+ * 节点底座测试：节点必须是本题材里真稀缺、被垄断、普通人被铁律锁死的一个点。
+ * 职级/榜单/名额这类正常流动台阶（熬资历本来就能走到）不算锁——除非同时写明强锁信号。
+ * 节点由模型从题材底座现场推导（开放无限），这里只查"是不是把锁"、不查"是不是清单里的"。
+ */
+export function gapFlashNodeRisk(f: Pick<GapFlash, "node">): boolean {
+  const n = f.node.trim();
+  if (!n) return true;
+  if (GAP_FLASH_NODE_LADDER_SIGNAL.test(n) && !GAP_FLASH_NODE_LOCK_SIGNAL.test(n)) return true;
+  return !GAP_FLASH_NODE_SCARCITY_SIGNAL.test(n);
+}
+
 /** 清洗模型返回的闪念，并计算与来源的相似度风险（复刻检测）。容忍中英文键名与裸字符串条目。 */
 export function sanitizeGapFlashes(raw: unknown, card: MaterialGapCard): GapFlash[] {
   const list = findFlashList(raw);
@@ -981,7 +1003,7 @@ export function sanitizeGapFlashes(raw: unknown, card: MaterialGapCard): GapFlas
     if (typeof item === "string") {
       const flash = clampText(item, 90);
       if (!flash) continue;
-      out.push({ flash, rule: "", exit: "", reskin: "", mechanism: "", engine: "", cost: "", derivation: "", sustainabilityRisk: true, mechanismRisk: true, tooLong: flash.length > 34, similarityRisk: flashTextOverlap(flash, sourceText) >= 0.3 });
+      out.push({ flash, node: "", rule: "", exit: "", reskin: "", mechanism: "", engine: "", cost: "", derivation: "", sustainabilityRisk: true, mechanismRisk: true, nodeRisk: true, tooLong: flash.length > 34, similarityRisk: flashTextOverlap(flash, sourceText) >= 0.3 });
       continue;
     }
     if (typeof item !== "object" || item === null) continue;
@@ -991,8 +1013,10 @@ export function sanitizeGapFlashes(raw: unknown, card: MaterialGapCard): GapFlas
     const exit = clampText(pickAliasedField(o, GAP_FLASH_ALIASES.exit), 200);
     const reskin = clampText(pickAliasedField(o, GAP_FLASH_ALIASES.reskin), 200);
     const mechanism = clampText(pickAliasedField(o, GAP_FLASH_ALIASES.mechanism), 180);
+    const node = clampText(pickAliasedField(o, GAP_FLASH_ALIASES.node), 180);
     out.push({
       flash,
+      node,
       rule: clampText(pickAliasedField(o, GAP_FLASH_ALIASES.rule), 180),
       exit,
       reskin,
@@ -1002,6 +1026,7 @@ export function sanitizeGapFlashes(raw: unknown, card: MaterialGapCard): GapFlas
       mechanism,
       sustainabilityRisk: gapFlashSustainabilityRisk({ exit, reskin }),
       mechanismRisk: gapFlashMechanismRisk({ mechanism }),
+      nodeRisk: gapFlashNodeRisk({ node }),
       tooLong: flash.length > 34,
       similarityRisk: flashTextOverlap(flash, sourceText) >= 0.3,
     });
@@ -1044,10 +1069,10 @@ export async function generateGapFlashes(
   }
   // 全批伪持续时返修一次：旧提示词下模型最容易只写「涨价/更难停」。
   // 返修结果更好（通过持续性校验条数更多）才替换；返修失败沿用第一批，前端会标出存疑。
-  const strongCount = (list: GapFlash[]) => list.filter((f) => !f.sustainabilityRisk && !f.mechanismRisk).length;
+  const strongCount = (list: GapFlash[]) => list.filter((f) => !f.sustainabilityRisk && !f.mechanismRisk && !f.nodeRisk).length;
   if (strongCount(flashes) === 0) {
     try {
-      const repairSystem = `${system}\n【返修·强制】上一批6条全部被判伪持续：缺出口门票或未换动作。重新生成6条，每条必须满足：exit写攒满可计数阈值→解锁新身份→改做新动作取代旧动作（旧动作可离开）；reskin按「阶段二改做...麻烦换到...；阶段三改做...」写法，三个阶段动词互不重复；禁止涨价/更久/除名/断供式加码；禁止苦刑动作换资格；mechanism必须写清谁发的与排他条件（换个无名路人做同一动作不会发生），获益须长在主角身上，名位只能是余波。`;
+      const repairSystem = `${system}\n【返修·强制】上一批6条全部被判伪持续：缺出口门票或未换动作。重新生成6条，每条必须满足：exit写攒满可计数阈值→解锁新身份→改做新动作取代旧动作（旧动作可离开）；reskin按「阶段二改做...麻烦换到...；阶段三改做...」写法，三个阶段动词互不重复；禁止涨价/更久/除名/断供式加码；禁止苦刑动作换资格；mechanism必须写清谁发的与排他条件（换个无名路人做同一动作不会发生），获益须长在主角身上，名位只能是余波；每条先写node字段：所选题材底座里真稀缺、被垄断、普通人被铁律锁死的一个节点（禁止职级/榜单/名额等正常台阶，种子只是启发须现场推导新的），节点须咬合缺口痛点，再选类型工具改写它。`;
       const { data: retryData } = await callStructured(provider, repairSystem, user, GapFlashesSchema, {
         temperature: 0.85,
         maxTokens: 1800,

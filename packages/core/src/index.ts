@@ -259,6 +259,7 @@ export {
   sanitizeGapFlashes,
   gapFlashSustainabilityRisk,
   gapFlashMechanismRisk,
+  gapFlashNodeRisk,
   buildGapCards,
   deepReadMaterial,
   extractStructureHeuristic,

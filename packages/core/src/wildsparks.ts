@@ -83,6 +83,12 @@ export interface GenreSparkEngine {
   worldFeel: string;
   notThis: string;
   motifs: readonly string[];
+  /**
+   * 底座稀缺节点种子示例（三元组简述：稀缺物——垄断者——普通人铁律）。
+   * 仅为启发、不是清单上限：节点开放无限，生成时须从题材底座现场推导新的，
+   * 禁止只复述种子。种子只示范"节点长什么样"（真稀缺、被垄断、普通人被锁死）。
+   */
+  scarcitySeeds?: readonly string[];
 }
 
 export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
@@ -91,6 +97,7 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
     corePleasure: "现代生活零门槛代入 + 极端身份/行为错位（“你管这叫X？”/反常骚操作）+ 见证者当场破防（直播弹幕/执法记录仪/围观群众），笑点与爽点双倍炸开",
     worldFeel: "学校教室、夜市摊、派出所、医院、职场、相亲局、高楼地铁、手机直播——100% 国民熟悉场景",
     notThis: "不要写成修仙宗门、异界大陆，也不要强行硬凑没人关心的枯燥流程/职场算账",
+    scarcitySeeds: ["编制与稳定收入被体制垄断，普通人下岗即断流", "学历出身决定入场资格，寒门够不着", "流量被平台算法垄断，素人曝光靠施舍", "时间被工时买断，休息即没钱"],
     motifs: [
       "极端身份/年龄错位闯进严肃成年人场合",
       "反常规骚操作（如主动报警/自曝/反向投降）",
@@ -115,6 +122,7 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
     corePleasure: "霓虹都市底下的高燃超凡厮杀/武道异能体系 + 极简却能无限进化的狠外挂（带前置条件或“好/坏消息”双面限制）+ 强敌互拼智斗与高光战斗爽",
     worldFeel: "高三教室与高考武考、里世界/暗巷厮杀、灵术师/武者学院、异兽裂缝、财阀/官方镇魔局、人气直播或战力榜见证（既有都市烟火气，又有拳拳到肉的高燃张力）",
     notThis: "不要退化成纯粹无战力的日常情景喜剧，也不要写成古装修真宗门/飞升台",
+    scarcitySeeds: ["武道天赋与气血上限天生定死，觉醒测试定终身", "高阶功法与修炼资源被财阀和镇魔局垄断，散修买不到", "战力等级与战功由官方定级分配，普通人拼命也升不上去"],
     motifs: [
       "能力/概念级外挂（有严苛前置条件，但一旦触发无解）",
       "黑暗森林式的超凡者狩猎与捡漏",
@@ -139,6 +147,7 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
     corePleasure: "包罗万象的东方/异界奇观 + 力量/词条/规则/神魔/宗门/王朝/禁区等任一维度的脑洞与爽赢升级",
     worldFeel: "玄幻是大类（包含仙侠修真只是其一支）——既可以写宗门、飞升、丹符剑修、武馆练体、家族崛起，也可以写王朝军团、古老神魔、血脉异兽、禁区遗迹、序列职业、深渊海国；同批光谱铺开，别全扎堆同一个意象",
     notThis: "不要把现代职场段子（PPT/罚款/朋友圈/麻将）硬糊上去；不要整批大半都在重复同一个意象（如全员飞升）",
+    scarcitySeeds: ["寿元由境界定死，天道垄断，凡人八十岁锁死", "天赋灵根天生不可改，仙门垄断入学资格", "修炼速度等于天赋乘资源乘苦功，没资源没师承寸步难行", "战力等级差一级压死人，境界是铁律", "功法丹药被宗门世家垄断，散修买不到也学不了"],
     motifs: [
       "武道/修炼/功法的词条与规则变异",
       "时间、寿元、熟练度与逆向积累机制",
@@ -173,6 +182,7 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
     corePleasure: "玄幻之下的专属子分支：求长生、问大道、因果债偿、宗门/散修与仙凡之隔的清冷余韵与烟火诡谲（有仙气、有宿命、有人情冷暖）",
     worldFeel: "山海志怪、古老坊市、散修棚户、宗门古观、剑修红尘、符箓阵道、香火阴神、仙凡界线（不包含西幻骑士/序列职业/异界机械等非修真玄幻元素）",
     notThis: "不要满嘴现代互联网烂梗（PPT/KPI/打卡/微信），不要跑去写非修真的西幻/序列/巨舰，也不要整批扎堆只写飞升台或测灵石",
+    scarcitySeeds: ["寿元长生由大道与境界定死，仙凡有别够不着", "因果债与天劫不可逃，欠债必还", "师承洞天被大宗垄断，散修无根无门寸步难行", "天地灵气枯竭后资源归零，弱肉强食"],
     motifs: [
       "长生的真实代价与人性渐失",
       "因果债务、许愿还愿与替死契约",
@@ -197,6 +207,7 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
     corePleasure: "日常里的毛骨悚然、规则诡异感、层层抽丝剥茧的智斗与求生压迫",
     worldFeel: "夜班场所、老旧村落、凶宅遗物、民俗禁忌、城市怪谈、档案卷宗",
     notThis: "不要写成无厘头搞笑，也不要只丢一句听不懂的空洞谜语",
+    scarcitySeeds: ["关键证据被藏匿者垄断，死者不会开口", "真相被旧档封存，普通人查不到够不着", "生死隔绝，活人够不着亡者世界的信息"],
     motifs: [
       "失踪与多出来的那个人",
       "老宅、祠堂与被篡改的族谱",
@@ -213,6 +224,7 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
     corePleasure: "高概念压迫感、资源与文明重启、硬核脑洞与人类底线抉择",
     worldFeel: "避难所、废土车队、轨道空间站、生态穹顶、AI城邦、星舰残骸",
     notThis: "不要套成披着科幻皮的古装宗门",
+    scarcitySeeds: ["生存物资与能源被避难所势力垄断分配", "进化药剂与资格被城邦垄断，普通人等死", "辐射灾变环境锁死普通人的活动半径"],
     motifs: [
       "人类记忆与意识备份的伦理错位",
       "AI与人类的反向驯化关系",
@@ -227,6 +239,7 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
     corePleasure: "真实质感、权谋博弈、草根翻盘与鲜活群像烟火气",
     worldFeel: "王朝更迭、边关军镇、科举官场、市井漕运、世家门阀",
     notThis: "不要写得像无脑背历史课本或小学生过家家",
+    scarcitySeeds: ["土地粮食被世家门阀垄断，百姓歉收即饿死", "科举官位被门阀把持，寒门够不着", "军功爵位由朝廷定级，兵卒拼命也升不上去"],
     motifs: [
       "王朝暗账、粮饷与边关危局",
       "科举舞弊、门阀博弈与寒门突围",
@@ -240,6 +253,7 @@ export const GENRE_SPARK_ENGINES: Record<string, GenreSparkEngine> = {
     corePleasure: "活色生香的人设反差、嘴毒心软的日常碰撞、让人会心一笑的温暖小荒诞",
     worldFeel: "合租小院、老街店铺、校园社团、奇葩邻里、创业小队",
     notThis: "不要硬拗生硬网络段子",
+    scarcitySeeds: ["房租工资被市场和老板定价，月光族喘不过气", "面子人情被熟人圈子垄断，社恐够不着场面"],
     motifs: [
       "极度反差的人设被迫同居或搭档",
       "小误会滚成全街围观的大场面",

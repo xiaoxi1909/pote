@@ -806,3 +806,51 @@ describe("materials: flash mechanism must name a granter and an exclusivity cond
     expect(out[1]!.mechanismRisk).toBe(false);
   });
 });
+
+describe("materials: flashes must start from a genre scarcity node (node-first, seeds are hints not a list)", () => {
+  const card = {
+    id: "gap-node",
+    label: "没钱没天赋",
+    desire: "想变强出头",
+    resistance: "没天赋没资源，努力不值钱",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "再努力也没用", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("prompt injects genre scarcity seeds as hints and requires node-first derivation", () => {
+    const { system } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
+    expect(system).toContain("先定节点");
+    expect(system).toContain("不是清单上限");
+    expect(system).toContain("寿元由境界定死");
+    expect(system).toContain("禁止选职级/榜单/名额/席位这类正常流动台阶当节点");
+    expect(system).toContain('"node"');
+  });
+
+  it("a locked scarcity node passes; a career-ladder node is flagged", () => {
+    const out = sanitizeGapFlashes([
+      {
+        flash: "沉睡一年，寿命涨一年",
+        "改写节点": "寿元由境界定死——天道垄断，凡人八十岁锁死",
+        rule: "沉睡→寿命与属性到账",
+        exit: "攒满百年解锁新行为，改做行走取代沉睡",
+        reskin: "阶段二改做行走，麻烦从生存换到势力；阶段三改做收徒，麻烦再换到规则解释权",
+        mechanism: "长生系统绑定其灵魂，只有宿主能沉睡增寿",
+        derivation: "逃避努力不值钱→睡着也涨；得到变强出头→属性到账",
+      },
+      {
+        flash: "在祠堂跪坐一炷香，香灰落地即封你为执事",
+        node: "宗门职级——执事位置有限，长老负责任命",
+        rule: "跪坐→封执事",
+        exit: "攒满香灰解锁执事，改做派活取代跪坐",
+        reskin: "阶段二改做派活，麻烦换到身份；阶段三改做裁役，麻烦再换到势力",
+      },
+      { flash: "敲一下铜钟，宗门榜上立刻挂出你的名字" },
+    ], card);
+    expect(out).toHaveLength(3);
+    expect(out[0]!.node).toContain("寿元由境界定死");
+    expect(out[0]!.nodeRisk).toBe(false);
+    expect(out[1]!.nodeRisk).toBe(true);
+    expect(out[2]!.nodeRisk).toBe(true);
+  });
+});

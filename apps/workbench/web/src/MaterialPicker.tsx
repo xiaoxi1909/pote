@@ -90,7 +90,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
   const [gapCards, setGapCards] = useState<GapCardPreview[]>([]);
   const [flashBusyId, setFlashBusyId] = useState<string | null>(null);
   const [showAllPending, setShowAllPending] = useState(false);
-  const [flashesByCard, setFlashesByCard] = useState<Record<string, Array<{ flash: string; rule: string; engine?: string; exit?: string; reskin?: string; mechanism?: string; cost?: string; derivation: string; similarityRisk: boolean; sustainabilityRisk?: boolean; mechanismRisk?: boolean; tooLong?: boolean }>>>({});
+  const [flashesByCard, setFlashesByCard] = useState<Record<string, Array<{ flash: string; node?: string; rule: string; engine?: string; exit?: string; reskin?: string; mechanism?: string; cost?: string; derivation: string; similarityRisk: boolean; sustainabilityRisk?: boolean; mechanismRisk?: boolean; nodeRisk?: boolean; tooLong?: boolean }>>>({});
   const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -193,7 +193,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
   const generateFlash = async (cardId: string) => {
     setFlashBusyId(cardId);
     try {
-      const res = await api<{ flashes: Array<{ flash: string; rule: string; engine?: string; exit?: string; reskin?: string; mechanism?: string; cost?: string; derivation: string; similarityRisk: boolean; sustainabilityRisk?: boolean; mechanismRisk?: boolean; tooLong?: boolean }> }>(
+      const res = await api<{ flashes: Array<{ flash: string; node?: string; rule: string; engine?: string; exit?: string; reskin?: string; mechanism?: string; cost?: string; derivation: string; similarityRisk: boolean; sustainabilityRisk?: boolean; mechanismRisk?: boolean; nodeRisk?: boolean; tooLong?: boolean }> }>(
         `/api/materials/gaps/${encodeURIComponent(cardId)}/flash`,
         { method: "POST", body: JSON.stringify({ genres: localGenres }) },
       );
@@ -206,10 +206,10 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
     }
   };
 
-  const copyFlash = async (f: { flash: string; rule: string; engine?: string; exit?: string; reskin?: string; mechanism?: string; cost?: string; derivation: string }) => {
+  const copyFlash = async (f: { flash: string; node?: string; rule: string; engine?: string; exit?: string; reskin?: string; mechanism?: string; cost?: string; derivation: string }) => {
     try {
       await navigator.clipboard.writeText(
-        `${f.flash}${f.rule ? `\n规则：${f.rule}` : ""}${f.engine ? `\n持续引擎：${f.engine}` : ""}${f.exit ? `\n出口门票：${f.exit}` : ""}${f.reskin ? `\n动作换皮：${f.reskin}` : ""}${f.mechanism ? `\n机制：${f.mechanism}` : ""}${f.cost ? `\n代价曲线：${f.cost}` : ""}${f.derivation ? `\n推导：${f.derivation}` : ""}`,
+        `${f.flash}${f.node ? `\n改写节点：${f.node}` : ""}${f.rule ? `\n规则：${f.rule}` : ""}${f.engine ? `\n持续引擎：${f.engine}` : ""}${f.exit ? `\n出口门票：${f.exit}` : ""}${f.reskin ? `\n动作换皮：${f.reskin}` : ""}${f.mechanism ? `\n机制：${f.mechanism}` : ""}${f.cost ? `\n代价曲线：${f.cost}` : ""}${f.derivation ? `\n推导：${f.derivation}` : ""}`,
       );
       onNotify("闪念已复制，可粘贴到盲盒口味框或你的笔记里");
     } catch {
@@ -438,6 +438,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                             <span style={{ flex: 1, fontWeight: 600, fontSize: 13.5, lineHeight: 1.5 }}>{i + 1}. {f.flash}</span>
                             <button className="btn btn-sm" style={{ flexShrink: 0 }} onClick={() => void copyFlash(f)}>复制采用</button>
                           </div>
+                          {f.node ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 4 }}><strong>改写节点：</strong>{f.node}</div> : null}
                           {f.rule ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 4 }}><strong>规则：</strong>{f.rule}</div> : null}
                           {f.engine ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 2 }}><strong>持续引擎：</strong>{f.engine}</div> : null}
                           {f.exit ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 2 }}><strong>出口门票：</strong>{f.exit}</div> : null}
@@ -445,6 +446,9 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                           {f.mechanism ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 2 }}><strong>机制：</strong>{f.mechanism}</div> : null}
                           {f.cost ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 2 }}><strong>代价曲线：</strong>{f.cost}</div> : null}
                           {f.derivation ? <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 2 }}>推导：{f.derivation}</div> : null}
+                          {f.nodeRisk ? (
+                            <div style={{ fontSize: 11.5, color: "var(--danger, #b00020)", marginTop: 2 }}>⚠ 节点存疑：这个节点在本题材里是真稀缺、被锁死的吗？职级/榜单这类正常台阶不算锁——普通人本来就能走到。</div>
+                          ) : null}
                           {f.mechanismRisk ? (
                             <div style={{ fontSize: 11.5, color: "var(--danger, #b00020)", marginTop: 2 }}>⚠ 机制存疑：没写清谁发放、为何只对主角生效——换个路人做同样动作也会发生吗？无主发放慎用。</div>
                           ) : null}
