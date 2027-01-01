@@ -267,6 +267,8 @@ function capText(text: string, max: number): string {
 }
 
 function inferStepLabel(system: string, user: string): string {
+  if (system.includes("灵感翻转器")) return "缺口卡翻转闪念";
+  if (system.includes("素材结构抽取器")) return "素材深读抽结构";
   if (system.includes("连通性测试")) return "连通性测试";
   if (system.includes("去字面蒸馏")) return "① 去字面蒸馏";
   if (system.includes("故事孵化器")) return "② 孵化故事活籽";

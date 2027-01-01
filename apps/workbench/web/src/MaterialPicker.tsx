@@ -193,7 +193,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
     try {
       const res = await api<{ flashes: Array<{ flash: string; rule: string; derivation: string; similarityRisk: boolean }> }>(
         `/api/materials/gaps/${encodeURIComponent(cardId)}/flash`,
-        { method: "POST" },
+        { method: "POST", body: JSON.stringify({ genres: localGenres }) },
       );
       setFlashesByCard((prev) => ({ ...prev, [cardId]: res.flashes }));
       onNotify(`已从缺口卡翻转生成 ${res.flashes.length} 条闪念候选`);
@@ -201,6 +201,15 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
       onNotify(err instanceof Error ? err.message : "闪念生成失败", "error");
     } finally {
       setFlashBusyId(null);
+    }
+  };
+
+  const copyFlash = async (f: { flash: string; rule: string; derivation: string }) => {
+    try {
+      await navigator.clipboard.writeText(`${f.flash}${f.rule ? `\n规则：${f.rule}` : ""}${f.derivation ? `\n推导：${f.derivation}` : ""}`);
+      onNotify("闪念已复制，可粘贴到盲盒口味框或你的笔记里");
+    } catch {
+      onNotify("复制失败（浏览器权限限制），请手动选中复制", "error");
     }
   };
 
@@ -397,15 +406,20 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                         <button className="btn btn-sm btn-primary" disabled={flashBusyId === c.id} onClick={() => void generateFlash(c.id)}>
                           {flashBusyId === c.id ? "翻转生成中…" : "用这张卡生成闪念"}
                         </button>
-                        <span style={{ fontSize: 11.5, color: "var(--ink-faint)", marginLeft: 8 }}>强制换身份与规则载体，不复刻来源</span>
+                        <span style={{ fontSize: 11.5, color: "var(--ink-faint)", marginLeft: 8 }}>
+                          按题材「{localGenres.length > 0 ? localGenres.join("、") : "未指定"}」落地 · 强制换身份与规则载体，不复刻来源
+                        </span>
                       </div>
                       {(flashesByCard[c.id] ?? []).map((f, i) => (
-                        <div key={i} style={{ marginTop: 6, paddingTop: 6, borderTop: "1px dashed var(--border, #ddd)" }}>
-                          <div style={{ fontWeight: 600 }}>{i + 1}. {f.flash}</div>
-                          {f.rule ? <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>规则：{f.rule}</div> : null}
-                          {f.derivation ? <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>推导：{f.derivation}</div> : null}
+                        <div key={i} className="provider-card" style={{ margin: "8px 0 0", padding: "10px 12px" }}>
+                          <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                            <span style={{ flex: 1, fontWeight: 600, fontSize: 13.5, lineHeight: 1.5 }}>{i + 1}. {f.flash}</span>
+                            <button className="btn btn-sm" style={{ flexShrink: 0 }} onClick={() => void copyFlash(f)}>复制采用</button>
+                          </div>
+                          {f.rule ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 4 }}><strong>规则：</strong>{f.rule}</div> : null}
+                          {f.derivation ? <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 2 }}>推导：{f.derivation}</div> : null}
                           {f.similarityRisk ? (
-                            <span style={{ fontSize: 11.5, color: "var(--danger, #b00020)" }}>⚠ 与来源文本过于接近（疑似复刻），慎用</span>
+                            <div style={{ fontSize: 11.5, color: "var(--danger, #b00020)", marginTop: 2 }}>⚠ 与来源文本过于接近（疑似复刻），慎用</div>
                           ) : null}
                         </div>
                       ))}

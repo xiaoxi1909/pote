@@ -583,3 +583,29 @@ describe("materials: gap flash output contract and cards wrapper", () => {
     expect(out[0]!.flash).toContain("典当行");
   });
 });
+
+describe("materials: gap flash genre constraint", () => {
+  const card = {
+    id: "gap-genre",
+    label: "休息就没钱",
+    desire: "稳定兜底收入",
+    resistance: "休息就没钱，流量落差",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "休息就没钱", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("xuanhuan selection forces xuanhuan stage and noun transmutation", () => {
+    const { system } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
+    expect(system).toContain("玄幻脑洞");
+    expect(system).toContain("包罗万象的东方");
+    expect(system).toContain("转译铁律");
+    expect(system).toContain("宗门任务榜");
+  });
+
+  it("no genre falls back to generic landing instruction", () => {
+    const { system } = buildGapFlashPrompt(card);
+    expect(system).toContain("未指定时");
+    expect(system).not.toContain("包罗万象的东方");
+  });
+});

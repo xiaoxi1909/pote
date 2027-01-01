@@ -353,7 +353,9 @@ async function handleApi(
       void _body;
       sendJson(res, 200, { item });
     } catch (err) {
-      sendJson(res, 502, { error: err instanceof Error ? err.message : "深读失败" });
+      const msg = err instanceof Error ? err.message : "深读失败";
+      console.error(`[material-deep-read] failed id=${materialDeepReadMatch[1]}: ${msg}`);
+      sendJson(res, 502, { error: msg });
     }
     return true;
   }
@@ -373,11 +375,19 @@ async function handleApi(
       sendJson(res, 404, { error: "缺口卡不存在（素材可能尚未通过审核或未深读抽结构）" });
       return true;
     }
+    let genres: string[] = [];
     try {
-      const flashes = await generateGapFlashes(provider, card);
-      sendJson(res, 200, { card, flashes });
+      const b = await readJsonBody<{ genres?: unknown }>(req);
+      if (Array.isArray(b.genres)) genres = b.genres.filter((x): x is string => typeof x === "string");
+    } catch { /* 无请求体时按未指定题材处理 */ }
+    try {
+      const flashes = await generateGapFlashes(provider, card, genres);
+      console.log(`[gap-flash] ok card=${card.id} genres=${genres.join("、") || "(未指定)"} flashes=${flashes.length}`);
+      sendJson(res, 200, { card, flashes, genres });
     } catch (err) {
-      sendJson(res, 502, { error: err instanceof Error ? err.message : "闪念生成失败" });
+      const msg = err instanceof Error ? err.message : "闪念生成失败";
+      console.error(`[gap-flash] failed card=${card.id} genres=${genres.join("、") || "(未指定)"}: ${msg}`);
+      sendJson(res, 502, { error: msg });
     }
     return true;
   }
