@@ -891,3 +891,60 @@ describe("materials: xuanhuan flashes must pick a sub-genre base pack (v1)", () 
     expect(out[0]!.node).toContain("宗门修仙");
   });
 });
+
+describe("materials: no object-dispenser flashes; kind plan + half-rule limit required", () => {
+  const card = {
+    id: "gap-dispenser",
+    label: "没天赋没资源",
+    desire: "想变强出头",
+    resistance: "没天赋没资源，努力不值钱",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "再努力也没用", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("prompt bans object-dispenser triggers, requires limit field and per-slot kind plan", () => {
+    const { system, user } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
+    expect(system).toContain("禁器物吐奖");
+    expect(system).toContain("半条限制");
+    expect(system).toContain('"kind"');
+    expect(system).toContain('"limit"');
+    expect(system).toContain("万能识别器");
+    expect(user).toContain("类型计划");
+    expect(user).toContain("第1条=");
+  });
+
+  it("flags the observed ritual-trigger batch as dispenser risk and missing limit/kind", () => {
+    const out = sanitizeGapFlashes([
+      { flash: "对石壁呵一口气就凝出金纹", node: "宗门修仙·灵根测定——仙门测灵碑——无灵根者永世入不了仙门", rule: "对测灵碑呵气，纹路每满十道凝一枚灵印，当场开丹田吐纳法", cost: "升到记名弟子交出凡俗安稳" },
+      { flash: "把铜牌掷进炉口就震落一炉丹", node: "武道王朝·军功爵位——兵部核级——兵卒拼命也升不上去", rule: "掷铜牌入炉，每落一炉就震出一枚带核验火纹的军功牌" },
+      { flash: "对着神像敲三下牙就吐出神位牌", node: "禁区神魔·香火神位——旧神庙宇垄断——信徒分不到神力", rule: "敲三下牙，每吐一块神位牌当场收一炷香火并落一枚神血" },
+    ], card);
+    expect(out).toHaveLength(3);
+    expect(out.every((f) => f.dispenserRisk)).toBe(true);
+    expect(out.every((f) => f.limitRisk)).toBe(true);
+    expect(out.every((f) => f.kindRisk)).toBe(true);
+    // 节点词表补强后：三条的节点都是真锁，不应再被误标节点存疑
+    expect(out.every((f) => !f.nodeRisk)).toBe(true);
+  });
+
+  it("a productive-labor flash with kind + limit passes all three new gates", () => {
+    const out = sanitizeGapFlashes([
+      {
+        flash: "他在灵田里亲手种满一垄，灵谷夜里多结三成穗",
+        node: "家族修仙·族产灵田——族库嫡庶分配——旁支想分一杯羹无门",
+        kind: "原生汇率重估型",
+        rule: "春耕亲手播种收割，灵田按血脉回潮多结三成",
+        limit: "只能亲手种自家田收割，雇工代种则回潮不认、增产作废",
+        exit: "攒满九垄解锁小田主，改做巡田取代播种",
+        reskin: "阶段二改做巡田看苗，麻烦换到势力；阶段三改做定租收粮，麻烦再换到规则解释权",
+        mechanism: "祖田地脉按血脉谱系认主，只有嫡系血脉能引回潮",
+        derivation: "逃避旁支分不到→亲手种出增产；得到变强出头→灵谷到袋",
+      },
+    ], card);
+    expect(out[0]!.dispenserRisk).toBe(false);
+    expect(out[0]!.limitRisk).toBe(false);
+    expect(out[0]!.kindRisk).toBe(false);
+    expect(out[0]!.nodeRisk).toBe(false);
+  });
+});
