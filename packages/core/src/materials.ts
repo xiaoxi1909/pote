@@ -839,13 +839,31 @@ function pickAliasedField(o: Record<string, unknown>, aliases: readonly string[]
   return "";
 }
 
+const FLASH_LIST_KEYS = ["flashes", "闪念列表", "闪念", "items", "results", "data", "list", "候选", "candidates", "output", "条目"] as const;
+
+/**
+ * 从模型返回的任意包装结构里找出闪念数组：
+ * 裸数组 / {flashes:[...]} / 任意包装键 / 嵌套对象 / 单条闪念对象，都能定位。
+ * 找不到返回 []（由调用方给出带顶层键信息的明确报错）。
+ */
+export function findFlashList(raw: unknown, depth = 0): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== "object" || raw === null || depth > 3) return [];
+  const o = raw as Record<string, unknown>;
+  if (pickAliasedField(o, GAP_FLASH_ALIASES.flash)) return [o];
+  for (const key of FLASH_LIST_KEYS) {
+    if (Array.isArray(o[key])) return o[key] as unknown[];
+  }
+  for (const value of Object.values(o)) {
+    const found = findFlashList(value, depth + 1);
+    if (found.length > 0) return found;
+  }
+  return [];
+}
+
 /** 清洗模型返回的闪念，并计算与来源的相似度风险（复刻检测）。容忍中英文键名与裸字符串条目。 */
 export function sanitizeGapFlashes(raw: unknown, card: MaterialGapCard): GapFlash[] {
-  const list = Array.isArray(raw)
-    ? raw
-    : (typeof raw === "object" && raw !== null && Array.isArray((raw as { flashes?: unknown }).flashes)
-      ? ((raw as { flashes: unknown[] }).flashes)
-      : []);
+  const list = findFlashList(raw);
   const sourceText = [card.desire, card.resistance, card.label, ...card.evidence.map((e) => e.quote)].join(" ");
   const out: GapFlash[] = [];
   for (const item of list) {
@@ -869,13 +887,10 @@ export function sanitizeGapFlashes(raw: unknown, card: MaterialGapCard): GapFlas
   return out.slice(0, 6);
 }
 
-// 宽松 schema：只保证"顶层是对象含 flashes 数组，或顶层就是数组"；
-// 条目字段名与类型由 sanitizeGapFlashes 别名归一化（模型常输出中文键名/裸字符串，
-// 严格 schema 会在这一层误杀，前端只看到 invalid_type 看不懂。）
-const GapFlashesSchema = z.union([
-  z.object({ flashes: z.array(z.unknown()).min(1).max(6) }),
-  z.array(z.unknown()).min(1).max(6),
-]);
+// 宽松 schema：只保证返回的是合法 JSON；具体包装结构与字段名由
+// findFlashList + sanitizeGapFlashes 归一化（模型常换包装键/中文键名/裸字符串，
+// 任何写死形状的 schema 都会在这一层误杀，前端只看到 invalid_union 看不懂。）
+const GapFlashesSchema = z.unknown();
 
 /** 用一张缺口卡生成翻转后的闪念候选（模型通道；无模型时由路由层挡下并提示配置）。 */
 export async function generateGapFlashes(
@@ -890,7 +905,10 @@ export async function generateGapFlashes(
   });
   const flashes = sanitizeGapFlashes(data, card);
   if (flashes.length === 0) {
-    throw new Error("模型返回的闪念无法识别（字段名与约定不一致），请点重试或换一个模型再试");
+    const topKeys = typeof data === "object" && data !== null && !Array.isArray(data)
+      ? Object.keys(data as Record<string, unknown>).slice(0, 8).join("、") || "（空对象）"
+      : Array.isArray(data) ? `数组（${data.length} 项）` : typeof data;
+    throw new Error(`模型返回的闪念无法识别（顶层：${topKeys}），请点重试或换一个模型再试`);
   }
   return flashes;
 }

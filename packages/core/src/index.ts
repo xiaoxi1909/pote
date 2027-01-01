@@ -254,6 +254,7 @@ export {
   buildAutoMaterialQueries,
   buildGapBlock,
   buildGapFlashPrompt,
+  findFlashList,
   generateGapFlashes,
   sanitizeGapFlashes,
   buildGapCards,

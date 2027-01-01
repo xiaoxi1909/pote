@@ -9,6 +9,7 @@ import {
   buildAutoMaterialQueries,
   buildGapBlock,
   buildGapFlashPrompt,
+  findFlashList,
   sanitizeGapFlashes,
   buildGapCards,
   deepReadMaterial,
@@ -521,5 +522,25 @@ describe("materials: gap flash alias normalization", () => {
     const out = sanitizeGapFlashes({ flashes: [{ "一句话": "五旬纺织女工的工票能兑换一年织机手感" }] }, card);
     expect(out).toHaveLength(1);
     expect(out[0]!.flash).toContain("纺织女工");
+  });
+});
+
+describe("materials: gap flash wrapper-shape tolerance", () => {
+  const card = {
+    id: "gap-wrap",
+    label: "休息就没钱",
+    desire: "月入六七千兜底",
+    resistance: "休息就没钱",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "上升空间已经不大", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("finds flash lists under alternate wrapper keys and nesting", () => {
+    expect(sanitizeGapFlashes({ "闪念列表": [{ "闪念": "典当行老掌柜把老当票兑换成十年眼力" }] }, card)).toHaveLength(1);
+    expect(sanitizeGapFlashes({ results: [{ flash: "夜班护工工牌兑换清醒记忆" }] }, card)).toHaveLength(1);
+    expect(sanitizeGapFlashes({ data: { flashes: [{ flash: "嵌套一层也能找到" }] } }, card)).toHaveLength(1);
+    expect(sanitizeGapFlashes({ flash: "单条对象直接返回", rule: "r" }, card)).toHaveLength(1);
+    expect(sanitizeGapFlashes({ totally: " unrelated" }, card)).toHaveLength(0);
   });
 });
