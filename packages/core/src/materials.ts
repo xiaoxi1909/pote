@@ -819,33 +819,63 @@ function flashTextOverlap(a: string, b: string): number {
   return hit / A.size;
 }
 
-/** 清洗模型返回的闪念，并计算与来源的相似度风险（复刻检测）。 */
+const GAP_FLASH_ALIASES = {
+  flash: ["flash", "闪念", "title", "标题", "content", "内容", "text", "句子", "hook", "一句话", "name"],
+  rule: ["rule", "规则", "设定", "机制", "brainhole", "脑洞", "loop", "循环"],
+  derivation: ["derivation", "推导", "理由", "来源", "explain", "说明"],
+} as const;
+
+function pickAliasedField(o: Record<string, unknown>, aliases: readonly string[]): string {
+  for (const key of aliases) {
+    const v = o[key];
+    if (typeof v === "string" && v.trim()) return v;
+    if (typeof v === "object" && v !== null) {
+      const nested = v as Record<string, unknown>;
+      const inner = nested.text ?? nested.content ?? nested.flash;
+      if (typeof inner === "string" && inner.trim()) return inner;
+    }
+    if (typeof v === "number") return String(v);
+  }
+  return "";
+}
+
+/** 清洗模型返回的闪念，并计算与来源的相似度风险（复刻检测）。容忍中英文键名与裸字符串条目。 */
 export function sanitizeGapFlashes(raw: unknown, card: MaterialGapCard): GapFlash[] {
-  const list = Array.isArray(raw) ? raw : [];
+  const list = Array.isArray(raw)
+    ? raw
+    : (typeof raw === "object" && raw !== null && Array.isArray((raw as { flashes?: unknown }).flashes)
+      ? ((raw as { flashes: unknown[] }).flashes)
+      : []);
   const sourceText = [card.desire, card.resistance, card.label, ...card.evidence.map((e) => e.quote)].join(" ");
   const out: GapFlash[] = [];
   for (const item of list) {
+    if (typeof item === "string") {
+      const flash = clampText(item, 90);
+      if (!flash) continue;
+      out.push({ flash, rule: "", derivation: "", similarityRisk: flashTextOverlap(flash, sourceText) >= 0.3 });
+      continue;
+    }
     if (typeof item !== "object" || item === null) continue;
     const o = item as Record<string, unknown>;
-    const flash = clampText(o.flash, 90);
+    const flash = clampText(pickAliasedField(o, GAP_FLASH_ALIASES.flash), 90);
     if (!flash) continue;
     out.push({
       flash,
-      rule: clampText(o.rule, 180),
-      derivation: clampText(o.derivation, 220),
+      rule: clampText(pickAliasedField(o, GAP_FLASH_ALIASES.rule), 180),
+      derivation: clampText(pickAliasedField(o, GAP_FLASH_ALIASES.derivation), 220),
       similarityRisk: flashTextOverlap(flash, sourceText) >= 0.3,
     });
   }
   return out.slice(0, 6);
 }
 
-const GapFlashesSchema = z.object({
-  flashes: z.array(z.object({
-    flash: z.string(),
-    rule: z.string(),
-    derivation: z.string(),
-  })).min(1).max(6),
-});
+// 宽松 schema：只保证"顶层是对象含 flashes 数组，或顶层就是数组"；
+// 条目字段名与类型由 sanitizeGapFlashes 别名归一化（模型常输出中文键名/裸字符串，
+// 严格 schema 会在这一层误杀，前端只看到 invalid_type 看不懂。）
+const GapFlashesSchema = z.union([
+  z.object({ flashes: z.array(z.unknown()).min(1).max(6) }),
+  z.array(z.unknown()).min(1).max(6),
+]);
 
 /** 用一张缺口卡生成翻转后的闪念候选（模型通道；无模型时由路由层挡下并提示配置）。 */
 export async function generateGapFlashes(
@@ -858,5 +888,9 @@ export async function generateGapFlashes(
     maxTokens: 1800,
     label: "gap-flash",
   });
-  return sanitizeGapFlashes(data.flashes, card);
+  const flashes = sanitizeGapFlashes(data, card);
+  if (flashes.length === 0) {
+    throw new Error("模型返回的闪念无法识别（字段名与约定不一致），请点重试或换一个模型再试");
+  }
+  return flashes;
 }

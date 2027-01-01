@@ -491,3 +491,35 @@ describe("materials: gap card flash flipping guardrails", () => {
     expect(system).toContain("渴望 → 主角想要的状态");
   });
 });
+
+describe("materials: gap flash alias normalization", () => {
+  const card = {
+    id: "gap-alias",
+    label: "休息就没钱",
+    desire: "月入六七千兜底",
+    resistance: "休息就没钱，流量神话落差巨大",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "上升空间已经不大", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("accepts Chinese keys, bare strings and top-level arrays", () => {
+    const out = sanitizeGapFlashes([
+      { "闪念": "61岁典当行老掌柜发现老当票能兑换十年估价眼力", "规则": "每兑一次必须亲手抄账本", "推导": "渴望兜底→当票变货币" },
+      "49岁夜班护工的工牌能把夜班时长兑换成白天的清醒记忆",
+      { title: "标题键闪念", content: "备用字段", rule: { text: "嵌套规则文本" } },
+    ], card);
+    expect(out).toHaveLength(3);
+    expect(out[0]!.flash).toContain("典当行老掌柜");
+    expect(out[0]!.rule).toContain("抄账本");
+    expect(out[1]!.flash).toContain("夜班护工");
+    expect(out[2]!.flash).toBe("标题键闪念");
+    expect(out[2]!.rule).toBe("嵌套规则文本");
+  });
+
+  it("accepts wrapped { flashes: [...] } payload", () => {
+    const out = sanitizeGapFlashes({ flashes: [{ "一句话": "五旬纺织女工的工票能兑换一年织机手感" }] }, card);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.flash).toContain("纺织女工");
+  });
+});
