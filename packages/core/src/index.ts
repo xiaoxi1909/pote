@@ -257,6 +257,7 @@ export {
   findFlashList,
   generateGapFlashes,
   sanitizeGapFlashes,
+  gapFlashSustainabilityRisk,
   buildGapCards,
   deepReadMaterial,
   extractStructureHeuristic,

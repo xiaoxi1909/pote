@@ -652,11 +652,13 @@ describe("materials: gap flashes must carry a sustainability engine", () => {
     evidence: [{ quote: "休息就没钱", url: "https://x.com/a", date: NOW, itemId: "x" }],
   };
 
-  it("prompt requires engine + cost curve and gap-anchored derivation", () => {
+  it("prompt requires exit ticket + action reskin + cost curve and gap-anchored derivation", () => {
     const { system } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
-    expect(system).toContain("持续引擎");
+    expect(system).toContain("出口门票");
+    expect(system).toContain("动作换皮");
     expect(system).toContain("代价曲线");
-    expect(system).toContain('"engine"');
+    expect(system).toContain('"exit"');
+    expect(system).toContain('"reskin"');
     expect(system).toContain("点名缺口卡渴望/阻力里的核心短语");
   });
 
@@ -694,5 +696,57 @@ describe("materials: underlying desires are a built-in taxonomy, not discovered"
     }, ["玄幻脑洞"]);
     expect(system).toContain("安全/自主/自由/公平/变强/拥有/被认可/归属");
     expect(system).toContain("不要从素材里'发现'欲望");
+  });
+});
+
+describe("materials: gap flashes need exit ticket and action reskin, not bitter escalation", () => {
+  const card = {
+    id: "gap-exit",
+    label: "努力难撼",
+    desire: "想被认可，得到体面名分",
+    resistance: "努力难撼，被人挑拣",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "再努力也没用", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("prompt bans bitter-action-for-qualification and escalation engines, requires both desire halves", () => {
+    const { system } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
+    expect(system).toContain("禁苦刑兑换");
+    expect(system).toContain("逃避半");
+    expect(system).toContain("到账半");
+    expect(system).toContain("缺一废稿");
+    expect(system).toContain("从唯一入口降级为可选背景");
+    expect(system).toContain("三个阶段的动词互不重复");
+    expect(system).toContain("禁止写成涨价/加码/更久/除名/断供");
+    // 旧正例「越挨骂灵石越多」正是上一批苦刑输出的模板来源，必须移出正例
+    expect(system).not.toContain("越挨骂灵石越多");
+  });
+
+  it("sanitize parses exit/reskin and passes sustainability for three-stage flashes", () => {
+    const out = sanitizeGapFlashes([
+      {
+        "闪念": "睡一觉，修为涨一年",
+        "规则": "入睡即在梦中修炼，醒来修为到账，免除苦修",
+        "出口门票": "攒满一百日解锁梦境讲师身份，改做授课取代睡觉",
+        "动作换皮": "阶段二改做在梦里授课，麻烦从生存换到身份；阶段三改做开设梦境学堂，麻烦再换到势力",
+        "代价曲线": "升为讲师时交出一整段凡间记忆",
+        "推导": "逃避努力难撼→免除苦修；得到体面名分→梦中修为到账",
+      },
+    ], card);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.exit).toContain("解锁");
+    expect(out[0]!.reskin).toContain("阶段二改做");
+    expect(out[0]!.sustainabilityRisk).toBe(false);
+  });
+
+  it("flags the observed bitter-escalation batch (kneel/scold/sit) as sustainability risk", () => {
+    const out = sanitizeGapFlashes([
+      { flash: "跪满一年，便自动升为宗门一职", rule: "跪满一年→得宗门职名→职名须续跪否则除名", engine: "长老设考，跪位按年涨价，同门挤占蒲团，逼你跪得更久更远", cost: "第十年膝盖化泥，一停便被除名扫地", derivation: "渴望体面职位→职名到手；阻力努力难撼→只能以跪代试" },
+      { flash: "被师叔骂一顿，手中灵石多一枚", rule: "挨骂→得灵石→灵石须以挨骂续供，不骂便碎", engine: "师叔每日加长喝骂，还设骂榜，灵石按骂声计价", cost: "百次后心神俱裂，一闭嘴灵石尽碎", derivation: "渴望体面供奉→灵石到账；阻力被人挑拣→须以受骂换名分" },
+      "坐得比长老久，道号便归你名下",
+    ], card);
+    expect(out).toHaveLength(3);
+    expect(out.every((f) => f.sustainabilityRisk)).toBe(true);
   });
 });
