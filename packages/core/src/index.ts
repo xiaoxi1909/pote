@@ -164,6 +164,7 @@ export {
   wildSparkSlotPlan,
   rollWildCollisions,
   wildSparkSimilarity,
+  wildSparkRitualTriggerRisk,
 } from "./wildsparks.js";
 export type {
   BrainholeModeOption,

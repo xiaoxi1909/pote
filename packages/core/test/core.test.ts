@@ -39,6 +39,7 @@ import {
   generateWildSparks,
   wildSparkSlotPlan,
   wildSparkSimilarity,
+  wildSparkRitualTriggerRisk,
   getChatEndpoint,
   getSchemaVersion,
   growSparkSeed,
@@ -1097,6 +1098,7 @@ describe("@novelos/core multi-model config & spark seeds", () => {
     expect(overlap.length).toBe(0);
 
     let callCount = 0;
+    const seenPrompts: string[] = [];
     let seedCalls = 0;
     let ledgerCalls = 0;
     let deriveCalls = 0;
@@ -1126,6 +1128,7 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       for await (const ch of req) chunks.push(ch as Buffer);
       callCount += 1;
       const bodyText = Buffer.concat(chunks).toString("utf-8");
+      seenPrompts.push(bodyText);
       const isCritic = bodyText.includes("独立筛稿责编");
       const isLedger = bodyText.includes("账本六项");
       const isSeed = bodyText.includes("能直接当书名的脑洞");
@@ -1142,9 +1145,9 @@ describe("@novelos/core multi-model config & spark seeds", () => {
               genre: "玄幻脑洞",
               flavor: g % 2 === 0 ? "爽点直给" : "悬疑探谜",
               ruleType: ["结算型", "汇率型", "条件半反转型", "闭环错位型"][g % 4]!,
-              brainholeRule: `第${g}号主角每次亲手判定真线索必得一页可调动的档案当场生效`,
-              halfRule: `第${g}号只能对悬赏委托用且判定错一次就失去接单资格`,
-              repeatLoop: `第${g}号每次接委托都亲手验货定性并记入档案`,
+              brainholeRule: `第${g}号主角的可调动档案份额，是行会所有委托人真线索按比例汇总记到他名下的总和`,
+              halfRule: `第${g}号一旦有委托人离账，他当场掉对应那份档案份额`,
+              repeatLoop: `第${g}号每接一单就决定纳不纳委托人入账，纳谁的账就多谁的份额`,
               node: `宗门修仙·功法丹药配给——长老会垄断——外门买不到｜撬点：第${g}号配给核验的发放环节`,
               originPath: `路${(g % 6) + 1}溯源`,
             };
@@ -1263,6 +1266,26 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(res.fresh.every((f) => typeof f.noveltyScore === "number" && typeof f.longevityScore === "number")).toBe(true);
       // v12 five dims are real numbers on kept cards; 可用性 is their structural mean (idx>=2: (9+8+8+9)/4 = 9 -> 8.5 rounds 8 or 9)
       expect(res.fresh.every((f) => typeof f.understandScore === "number" && typeof f.agencyScore === "number" && typeof f.limitScore === "number" && typeof f.stabilityScore === "number" && typeof f.marketScore === "number")).toBe(true);
+      // v13 ledger-first prompts: seed/derive/critic all speak ledger, not manual rituals
+      const joinedPrompts = seenPrompts.join("\n");
+      expect(joinedPrompts).toContain("先写账本，再定节点，最后谈动作");
+      expect(joinedPrompts).toContain("删除测试");
+      expect(joinedPrompts).toContain("数字必须能进公式");
+      expect(joinedPrompts).toContain("账本审");
+      expect(joinedPrompts).toContain("仪式触发掉落");
+      expect(joinedPrompts).not.toContain("主角每隔 1-3 章就能亲手反复做的一个具体动作");
+      // deterministic backstop: ritual trigger with no calculable relation flags;
+      // a ledger-sum rule never flags even with hands-on actions around it
+      expect(wildSparkRitualTriggerRisk({
+        brainholeRule: "主角指腹贴碑按满三炷香必得气机一缕",
+        repeatLoop: "每旬逐人按香补课",
+        engine: "亲手贴碑按香换修为",
+      })).toBe(true);
+      expect(wildSparkRitualTriggerRisk({
+        brainholeRule: "他的修为是全家族人修为的总和，记在他一人名下",
+        repeatLoop: "族人突破时进账，他照常修炼管族",
+        engine: "照常修炼，账本随族人突破自动上涨",
+      })).toBe(false);
       expect(gated?.agencyScore).toBe(3);
       expect(gated?.marketScore).toBe(9); // 市场9分也救不了主动度塌房
     } finally {
