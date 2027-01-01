@@ -443,14 +443,14 @@ describe("materials: auto queries from page context", () => {
     });
     expect(qs.length).toBeLessThanOrEqual(4);
     expect(qs[0]).toContain("稳如老狗");
-    expect(qs.some((q) => q.includes("修仙练武"))).toBe(true);
+    expect(qs.some((q) => q.includes("学徒拜师"))).toBe(true);
     expect(new Set(qs).size).toBe(qs.length);
   });
 
   it("falls back to genre templates and generics when no mood text", () => {
     const qs = buildAutoMaterialQueries({ genres: ["都市脑洞", "科幻末世"], emotionKeys: ["憋屈翻盘"] });
-    expect(qs.some((q) => q.includes("都市打工"))).toBe(true);
-    expect(qs.some((q) => q.includes("末世"))).toBe(true);
+    expect(qs.some((q) => q.includes("打工生计"))).toBe(true);
+    expect(qs.some((q) => q.includes("急救"))).toBe(true);
     expect(qs.length).toBeGreaterThan(0);
   });
 

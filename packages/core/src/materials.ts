@@ -738,15 +738,17 @@ export interface AutoMaterialContext {
   brainholeModes?: string[];
 }
 
+// 检索词走"现实行当亲历"路线（用题材的现实对应物搜，而不是直接搜题材词——
+// 搜"修仙练武"只会得到小说与词条，搜"学徒拜师 行当门槛"才有第一人称经历与真实代价）。
 const GENRE_QUERY_CORES: Record<string, string> = {
-  玄幻脑洞: "修仙练武",
-  仙侠修真: "修仙宗门",
-  都市脑洞: "都市打工",
-  都市高武: "都市武道",
-  悬疑灵异: "民俗悬疑",
-  科幻末世: "末世生存",
-  历史架空: "历史朝代",
-  轻喜剧日常: "日常打工",
+  玄幻脑洞: "学徒拜师 行当门槛",
+  仙侠修真: "道观 见习修行",
+  都市脑洞: "打工生计 困境",
+  都市高武: "武馆 学徒 练武",
+  悬疑灵异: "民俗从业者 经历",
+  科幻末世: "急救 消防 户外生存",
+  历史架空: "古代行当 学徒",
+  轻喜剧日常: "小生意 日常打工",
 };
 
 /** 按上下文生成检索词（最多 4 条，去重）：口味短语 > 赛道模板 > 通用兜底。 */
@@ -769,11 +771,11 @@ export function buildAutoMaterialQueries(ctx: AutoMaterialContext): string[] {
   // 3) 赛道模板：资源门槛线 + 资格制度线（都是"别人的经历"最容易长出结构的地方）
   const genres = (ctx.genres ?? []).filter(Boolean);
   const cores = genres.map((g) => GENRE_QUERY_CORES[g] ?? g);
-  if (cores[0]) push(`${cores[0]} 普通人 资源 门槛 经历`);
-  if (cores[0]) push(`${cores[0]} 资格 认证 名额 规则`);
-  if (cores[1]) push(`${cores[1]} 普通人 处境 经历`);
-  // 4) 兜底（任何上下文下都有事可搜）
-  push("普通人 挣钱 压力 经历");
-  push("资格认证 门槛 普通人 经历");
+  if (cores[0]) push(`${cores[0]} 亲身经历 代价`);
+  if (cores[0]) push(`${cores[0]} 普通人 故事`);
+  if (cores[1]) push(`${cores[1]} 亲身经历`);
+  // 4) 兜底（任何上下文下都有事可搜；仍以亲历叙述为目标，避免考证攻略类结果）
+  push("普通人 生计困境 亲身经历 自述");
+  push("手艺人 学徒门槛 代价 经历");
   return out.slice(0, 4);
 }

@@ -25,7 +25,18 @@ interface Material {
   /** 深读后抽出的结构；未深读不存在。 */
   structure?: MaterialStructure;
   fetchedAt?: string;
+  relevance?: number | null;
+  query?: string;
   extractionSource?: "heuristic" | "model";
+}
+
+interface GapCardPreview {
+  id: string;
+  label: string;
+  desire: string;
+  resistance: string;
+  strength: number;
+  evidence: Array<{ quote: string; url: string; date: string }>;
 }
 
 interface Props {
@@ -75,14 +86,17 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [deepReadingId, setDeepReadingId] = useState<string | null>(null);
+  const [gapCards, setGapCards] = useState<GapCardPreview[]>([]);
   const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [a, p] = await Promise.all([
+      const [a, p, g] = await Promise.all([
         api<{ items: Material[] }>("/api/materials?status=approved"),
         api<{ items: Material[] }>("/api/materials?status=pending"),
+        api<{ cards: GapCardPreview[] }>("/api/materials/gaps").catch(() => ({ cards: [] as GapCardPreview[] })),
       ]);
+      setGapCards(g.cards);
       setApproved(a.items);
       setPending(p.items);
       // 去掉已经不再通过的旧勾选
@@ -152,6 +166,22 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
       await load();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "审核失败", "error");
+    }
+  };
+
+  const rejectAllPending = async () => {
+    if (!window.confirm(`拒绝全部 ${pending.length} 条待审素材？拒绝后不会再次入库。`)) return;
+    try {
+      for (const m of pending) {
+        await api(`/api/materials/${encodeURIComponent(m.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "rejected" }),
+        });
+      }
+      onNotify(`已拒绝全部 ${pending.length} 条待审素材`);
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "批量拒绝失败", "error");
     }
   };
 
@@ -247,18 +277,42 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
               </div>
             </details>
             {pending.length > 0 ? (
-              <div style={{ display: "grid", gap: 4, marginBottom: 8 }}>
-                <div style={{ fontSize: 12, color: "var(--ink-faint)" }}>待审 {pending.length} 条 — 点「通过」即可在这里勾选使用：</div>
-                {pending.map((m) => (
-                  <div key={m.id} style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12.5 }}>
-                    <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      <strong>{m.title}</strong>
-                      <span style={{ color: "var(--ink-faint)" }}> [{m.sourceType}] {m.snippet || ""}</span>
-                    </span>
-                    <button className="btn btn-sm btn-primary" onClick={() => void review(m, "approved")}>通过</button>
-                    <button className="btn btn-sm" onClick={() => void review(m, "rejected")}>拒绝</button>
-                  </div>
-                ))}
+              <div style={{ marginBottom: 8 }}>
+                <div className="control-row" style={{ gap: 8, alignItems: "center", marginBottom: 6 }}>
+                  <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>待审 {pending.length} 条 — 点「通过」即可在下方勾选使用：</span>
+                  <button className="btn btn-sm" onClick={() => void rejectAllPending()}>全部拒绝</button>
+                </div>
+                <div style={{ display: "grid", gap: 6, maxHeight: 320, overflowY: "auto", paddingRight: 4 }}>
+                  {pending.map((m) => (
+                    <div key={m.id} className="provider-card" style={{ margin: 0, padding: "8px 10px", display: "flex", gap: 8, alignItems: "flex-start" }}>
+                      <span style={{ flex: 1, minWidth: 0, fontSize: 12.5 }}>
+                        <strong style={{ display: "block" }}>{m.title}</strong>
+                        <span style={{ color: "var(--ink-faint)", fontSize: 11.5 }}>
+                          [{m.sourceType}]{m.relevance != null ? ` 相关度 ${m.relevance.toFixed(2)}` : ""}{m.query ? `｜检索词：${m.query}` : ""}
+                        </span>
+                        {m.snippet ? (
+                          <span
+                            title={m.snippet}
+                            style={{
+                              display: "-webkit-box",
+                              WebkitLineClamp: 2,
+                              WebkitBoxOrient: "vertical",
+                              overflow: "hidden",
+                              color: "var(--ink-soft)",
+                              marginTop: 2,
+                            }}
+                          >
+                            {m.snippet}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                        <button className="btn btn-sm btn-primary" onClick={() => void review(m, "approved")}>通过</button>
+                        <button className="btn btn-sm" onClick={() => void review(m, "rejected")}>拒绝</button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : null}
             {approved.length === 0 ? (
@@ -299,6 +353,32 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                 ))}
               </div>
             )}
+            {gapCards.length > 0 ? (
+              <div style={{ marginBottom: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-soft)", marginBottom: 4 }}>
+                  已深读素材生成的缺口卡（勾选素材开盲盒时自动注入）：
+                </div>
+                <div style={{ display: "grid", gap: 6, maxHeight: 240, overflowY: "auto", paddingRight: 4 }}>
+                  {gapCards.map((c) => (
+                    <div key={c.id} className="provider-card" style={{ margin: 0, padding: "8px 10px", fontSize: 12.5 }}>
+                      <div>
+                        <strong>渴望：</strong>{c.desire || "（未抽出）"}
+                        <span style={{ color: "var(--ink-faint)" }}> ｜{c.strength} 条来源</span>
+                      </div>
+                      <div><strong>阻力：</strong>{c.resistance || c.label}</div>
+                      {c.evidence[0] ? (
+                        <div style={{ color: "var(--ink-soft)", fontSize: 11.5, marginTop: 2 }}>
+                          证据：「{c.evidence[0].quote}」
+                          {c.evidence[0].url ? (
+                            <>（<a href={c.evidence[0].url} target="_blank" rel="noreferrer">来源</a>{c.evidence[0].date ? `，${c.evidence[0].date.slice(0, 10)}` : ""}）</>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 8 }}>
               素材只作灵感参考，不照搬原文。勾选后会随下一次盲盒一起使用。
             </p>
