@@ -27,6 +27,9 @@ import {
   isMaterialStatus,
   ModelOutputError,
   buildMaterialBlock,
+  buildGapBlock,
+  buildGapCards,
+  deepReadMaterial,
   readSavedSearchKey,
   searchKeyStatus,
   writeSavedSearchKey,
@@ -326,6 +329,33 @@ async function handleApi(
     return true;
   }
 
+  // 大众缺口卡：已审核+已深读素材按阻力聚类（带原话证据与链接，可审计）。
+  if (method === "GET" && pathname === "/api/materials/gaps") {
+    const cards = buildGapCards(new MaterialLibrary(store).list({ status: "approved" }));
+    sendJson(res, 200, { cards });
+    return true;
+  }
+
+  // 深读一条素材：抓全文 → 抽结构（有模型优先用模型，失败/无模型回退启发式）。
+  const materialDeepReadMatch = pathname.match(/^\/api\/materials\/([^/]+)\/deep-read$/);
+  if (method === "POST" && materialDeepReadMatch) {
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark");
+    try {
+      const updated = await deepReadMaterial(
+        new MaterialLibrary(store),
+        decodeURIComponent(materialDeepReadMatch[1]!),
+        { provider: provider && isProviderConfigured(provider) ? provider : null },
+      );
+      const { body: _body, ...item } = updated;
+      void _body;
+      sendJson(res, 200, { item });
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "深读失败" });
+    }
+    return true;
+  }
+
   if (method === "GET" && pathname === "/api/materials/config") {
     sendJson(res, 200, searchKeyStatus(process.env, store));
     return true;
@@ -388,8 +418,13 @@ async function handleApi(
     }
     // Optional inspiration materials chosen by the author (ids from the material library).
     const pickedIds = new Set(body.materialIds ?? []);
-    const materialContext = pickedIds.size > 0
-      ? buildMaterialBlock(new MaterialLibrary(store).list().filter((x) => pickedIds.has(x.id)))
+    const pickedMaterials = pickedIds.size > 0
+      ? new MaterialLibrary(store).list().filter((x) => pickedIds.has(x.id))
+      : [];
+    const materialContext = pickedMaterials.length > 0
+      ? [buildMaterialBlock(pickedMaterials), buildGapBlock(buildGapCards(pickedMaterials))]
+          .filter(Boolean)
+          .join("\n\n")
       : "";
     // v8: independent critic — prefer the dedicated critic role, fall back to spark/draft.
     const criticProvider =

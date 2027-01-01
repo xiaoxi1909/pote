@@ -6,6 +6,11 @@ import {
   LibraryStore,
   MaterialLibrary,
   buildMaterialBlock,
+  buildGapBlock,
+  buildGapCards,
+  deepReadMaterial,
+  extractStructureHeuristic,
+  htmlToText,
   createDeepSeekSearchAdapter,
   createHttpSearchAdapter,
   materialAdapterFromEnv,
@@ -321,5 +326,110 @@ describe("materials: prompt block", () => {
     expect(block).toContain("禁止照搬原文");
     expect(block).toContain("https://example.com/quench");
     expect(block).toContain("[百科]");
+  });
+});
+
+describe("materials: deep read + structure extraction", () => {
+  const HTML = `<html><head><style>.x{color:red}</style><script>const secret="不应出现";</script></head><body>
+    <p>我在县城修车店干了十年，想拿到厂家主修认证才能接新车维修单。</p>
+    <p>必须先考取证书，花费三千多报名费，还要熬夜班练习，身体透支得厉害。</p>
+    <p>拿到认证后补贴能多两千，更是为了转正和编制名额，我盼着这份工作稳定下来。</p>
+  </body></html>`;
+
+  it("strips scripts/styles/tags into plain text", () => {
+    const text = htmlToText(HTML);
+    expect(text).not.toContain("不应出现");
+    expect(text).not.toContain("color:red");
+    expect(text).toContain("厂家主修认证");
+  });
+
+  it("heuristic extraction fills constraint/cost/gain slots", () => {
+    const st = extractStructureHeuristic(htmlToText(HTML));
+    expect(st.constraint).toMatch(/必须|才能|认证/);
+    expect(st.cost).toMatch(/熬|透支|报名费/);
+    expect(st.gain).toMatch(/补贴|编制|认证/);
+    expect(st.quotes.length).toBeGreaterThan(0);
+  });
+
+  it("deepReadMaterial fetches, extracts heuristically and persists", async () => {
+    const { library } = tmpLibrary();
+    const adapter: MaterialSearchAdapter = {
+      search: async () => [{ title: "修车工的十年", url: "https://x.com/repair", snippet: "摘要" }],
+    };
+    const { added } = await searchAndStore(adapter, library, "修车工 认证", 1, () => NOW);
+    const id = added[0]!.id;
+    const fetchFn = (async () => new Response(HTML, { status: 200 })) as unknown as typeof fetch;
+    const updated = await deepReadMaterial(library, id, { fetchFn, now: () => NOW });
+    expect(updated.fetchedAt).toBe(NOW);
+    expect(updated.extractionSource).toBe("heuristic");
+    expect(updated.body).toContain("厂家主修认证");
+    expect(updated.body).not.toContain("不应出现");
+    expect(updated.structure!.constraint).toMatch(/必须|才能/);
+    // 持久化：重新读取仍在，且审核状态未被深读改变
+    const reread = library.list().find((x) => x.id === id);
+    expect(reread!.structure).toBeDefined();
+    expect(reread!.status).toBe("pending");
+  });
+
+  it("deep read surfaces HTTP failures as readable errors", async () => {
+    const { library } = tmpLibrary();
+    const adapter: MaterialSearchAdapter = {
+      search: async () => [{ title: "T", url: "https://x.com/gone" }],
+    };
+    const { added } = await searchAndStore(adapter, library, "q", 1, () => NOW);
+    const fetchFn = (async () => new Response("nope", { status: 404 })) as unknown as typeof fetch;
+    await expect(deepReadMaterial(library, added[0]!.id, { fetchFn })).rejects.toThrow("抓取失败");
+  });
+});
+
+describe("materials: gap cards from deep-read structures", () => {
+  function approvedWithStructure(library: MaterialLibrary, title: string, url: string, resistance: string, desire: string) {
+    const hit = sanitizeHit({ title, url, snippet: "摘要" }, "q", NOW)!;
+    library.add([hit]);
+    library.setStatus(hit.id, "approved", NOW);
+    library.update(hit.id, {
+      body: "正文",
+      fetchedAt: NOW,
+      extractionSource: "heuristic",
+      structure: {
+        payer: "当事人", gain: desire, constraint: resistance, cost: "代价",
+        desire, resistance, quotes: [`原句：${resistance}`],
+      },
+    });
+    return hit;
+  }
+
+  it("clusters similar resistances into one card with evidence links", () => {
+    const { library } = tmpLibrary();
+    approvedWithStructure(library, "A", "https://x.com/a", "只有厂家认证才能接单，编制名额有限", "想转正");
+    approvedWithStructure(library, "B", "https://x.com/b", "厂家认证门槛高，编制名额紧张", "盼着编制");
+    approvedWithStructure(library, "C", "https://x.com/c", "雨季进水泡坏仓库库存", "想保住货物");
+    const cards = buildGapCards(library.list());
+    expect(cards).toHaveLength(2);
+    expect(cards[0]!.strength).toBe(2);
+    expect(cards[0]!.evidence).toHaveLength(2);
+    expect(cards[0]!.evidence[0]!.url).toMatch(/^https:\/\//);
+    expect(cards[0]!.evidence[0]!.date).toBe(NOW);
+    expect(cards[1]!.strength).toBe(1);
+  });
+
+  it("ignores unapproved or not-deep-read items", () => {
+    const { library } = tmpLibrary();
+    const hit = sanitizeHit({ title: "待审", url: "https://x.com/p", snippet: "s" }, "q", NOW)!;
+    library.add([hit]); // pending, no structure
+    expect(buildGapCards(library.list())).toHaveLength(0);
+  });
+
+  it("material block shows structure, gap block shows desire/resistance with source", () => {
+    const { library } = tmpLibrary();
+    approvedWithStructure(library, "A", "https://x.com/a", "只有厂家认证才能接单，编制名额有限", "想转正");
+    const items = library.list();
+    const block = buildMaterialBlock(items);
+    expect(block).toContain("结构：");
+    expect(block).toContain("限制：只有厂家认证才能接单，编制名额有限");
+    const gapBlock = buildGapBlock(buildGapCards(items));
+    expect(gapBlock).toContain("大众缺口卡");
+    expect(gapBlock).toContain("渴望：想转正");
+    expect(gapBlock).toContain("https://x.com/a");
   });
 });

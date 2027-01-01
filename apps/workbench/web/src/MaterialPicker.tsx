@@ -4,6 +4,16 @@ import { api } from "./types";
 // 灵感页的素材选择器：只能勾选「已通过」的素材，勾选结果随野火种盲盒一起发送。
 // 搜索得到的新素材先进入待审，需要到「设置 → 素材审核」里通过。
 
+interface MaterialStructure {
+  payer: string;
+  gain: string;
+  constraint: string;
+  cost: string;
+  desire: string;
+  resistance: string;
+  quotes: string[];
+}
+
 interface Material {
   id: string;
   title: string;
@@ -11,6 +21,10 @@ interface Material {
   snippet: string;
   sourceType: string;
   status: "pending" | "approved" | "rejected";
+  /** 深读后抽出的结构；未深读不存在。 */
+  structure?: MaterialStructure;
+  fetchedAt?: string;
+  extractionSource?: "heuristic" | "model";
 }
 
 interface Props {
@@ -25,6 +39,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify }: 
   const [pendingCount, setPendingCount] = useState(0);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
+  const [deepReadingId, setDeepReadingId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -71,6 +86,26 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify }: 
     onChange(selectedIds.includes(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id]);
   };
 
+  // 深读：抓全文抽结构（别人经历 → 谁付出/限制/代价），抽完刷新列表。
+  const deepRead = async (m: Material) => {
+    setDeepReadingId(m.id);
+    try {
+      const res = await api<{ item: Material }>(`/api/materials/${encodeURIComponent(m.id)}/deep-read`, {
+        method: "POST",
+      });
+      onNotify(
+        res.item.extractionSource === "model"
+          ? `「${m.title}」深读完成，结构由模型抽取`
+          : `「${m.title}」深读完成，结构为本地启发式粗抽（未配置模型时）`,
+      );
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "深读失败", "error");
+    } finally {
+      setDeepReadingId(null);
+    }
+  };
+
   return (
     <section className="seed-panel" style={{ marginTop: 12 }}>
       <div className="row-between" style={{ gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
@@ -114,15 +149,34 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify }: 
             ) : (
               <div style={{ display: "grid", gap: 6 }}>
                 {approved.map((m) => (
-                  <label key={m.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12.5, cursor: "pointer" }}>
+                  <div key={m.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12.5 }}>
                     <input type="checkbox" checked={selectedIds.includes(m.id)} onChange={() => toggle(m.id)} style={{ marginTop: 3 }} />
-                    <span>
+                    <span style={{ flex: 1, cursor: "pointer" }} onClick={() => toggle(m.id)}>
                       <strong>{m.title}</strong>
                       <span style={{ color: "var(--ink-faint)" }}> [{m.sourceType}]</span>
+                      {m.structure ? (
+                        <span style={{ color: "var(--ink-faint)", fontSize: 11 }}> · 已深读{m.extractionSource === "model" ? "（模型抽结构）" : "（启发式粗抽）"}</span>
+                      ) : null}
                       <br />
                       <span style={{ color: "var(--ink-soft)" }}>{m.snippet || "（无摘要）"}</span>
+                      {m.structure ? (
+                        <>
+                          <br />
+                          <span style={{ color: "var(--ink-soft)" }}>
+                            结构：{[m.structure.payer ? `${m.structure.payer}付出${m.structure.cost || "?"}` : "", m.structure.gain ? `换「${m.structure.gain}」` : "", m.structure.constraint ? `限制：${m.structure.constraint}` : ""].filter(Boolean).join("；")}
+                          </span>
+                        </>
+                      ) : null}
                     </span>
-                  </label>
+                    <button
+                      className="btn btn-sm"
+                      disabled={deepReadingId === m.id}
+                      onClick={() => void deepRead(m)}
+                      title="抓全文并抽取结构：谁付出什么、限制在哪、代价是什么"
+                    >
+                      {deepReadingId === m.id ? "深读中…" : m.structure ? "重读" : "深读抽结构"}
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
