@@ -489,7 +489,7 @@ describe("materials: gap card flash flipping guardrails", () => {
     const { system } = buildGapFlashPrompt(card);
     expect(system).toContain("禁止复刻");
     expect(system).toContain("换两个变量");
-    expect(system).toContain("渴望 → 主角想要的状态");
+    expect(system).toContain("渴望→即时获益Y");
   });
 });
 
@@ -607,5 +607,35 @@ describe("materials: gap flash genre constraint", () => {
     const { system } = buildGapFlashPrompt(card);
     expect(system).toContain("未指定时");
     expect(system).not.toContain("包罗万象的东方");
+  });
+});
+
+describe("materials: flash-first prompt calibration", () => {
+  const card = {
+    id: "gap-flashfirst",
+    label: "休息就没钱",
+    desire: "稳定兜底收入",
+    resistance: "休息就没钱",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "休息就没钱", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("prompt teaches the sunbathing-style flash form with positive and negative examples", () => {
+    const { system } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
+    expect(system).toContain("晒太阳就变强");
+    expect(system).toContain("≤30字");
+    expect(system).toContain("具体动作");
+    expect(system).toContain("像设定说明书");
+    expect(system).toContain("生成 6 条");
+  });
+
+  it("marks overlong flashes as tooLong", () => {
+    const out = sanitizeGapFlashes([
+      { flash: "晒太阳就变强", rule: "r", derivation: "d" },
+      { flash: "这是一个非常非常长的闪念句子用来触发长度标记逻辑第二十一二三四五六七八九十字符", rule: "r", derivation: "d" },
+    ], card);
+    expect(out[0]!.tooLong).toBe(false);
+    expect(out[1]!.tooLong).toBe(true);
   });
 });

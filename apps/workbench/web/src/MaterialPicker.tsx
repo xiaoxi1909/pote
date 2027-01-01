@@ -88,7 +88,8 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
   const [deepReadingId, setDeepReadingId] = useState<string | null>(null);
   const [gapCards, setGapCards] = useState<GapCardPreview[]>([]);
   const [flashBusyId, setFlashBusyId] = useState<string | null>(null);
-  const [flashesByCard, setFlashesByCard] = useState<Record<string, Array<{ flash: string; rule: string; derivation: string; similarityRisk: boolean }>>>({});
+  const [showAllPending, setShowAllPending] = useState(false);
+  const [flashesByCard, setFlashesByCard] = useState<Record<string, Array<{ flash: string; rule: string; derivation: string; similarityRisk: boolean; tooLong?: boolean }>>>({});
   const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -191,7 +192,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
   const generateFlash = async (cardId: string) => {
     setFlashBusyId(cardId);
     try {
-      const res = await api<{ flashes: Array<{ flash: string; rule: string; derivation: string; similarityRisk: boolean }> }>(
+      const res = await api<{ flashes: Array<{ flash: string; rule: string; derivation: string; similarityRisk: boolean; tooLong?: boolean }> }>(
         `/api/materials/gaps/${encodeURIComponent(cardId)}/flash`,
         { method: "POST", body: JSON.stringify({ genres: localGenres }) },
       );
@@ -310,8 +311,8 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                   <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>待审 {pending.length} 条 — 点「通过」即可在下方勾选使用：</span>
                   <button className="btn btn-sm" onClick={() => void rejectAllPending()}>全部拒绝</button>
                 </div>
-                <div style={{ display: "grid", gap: 6, maxHeight: 320, overflowY: "auto", paddingRight: 4 }}>
-                  {pending.map((m) => (
+                <div style={{ display: "grid", gap: 6 }}>
+                  {(showAllPending ? pending : pending.slice(0, 6)).map((m) => (
                     <div key={m.id} className="provider-card" style={{ margin: 0, padding: "8px 10px", display: "flex", gap: 8, alignItems: "flex-start" }}>
                       <span style={{ flex: 1, minWidth: 0, fontSize: 12.5 }}>
                         <strong style={{ display: "block" }}>{m.title}</strong>
@@ -341,6 +342,11 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                     </div>
                   ))}
                 </div>
+                {pending.length > 6 ? (
+                  <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => setShowAllPending((v) => !v)}>
+                    {showAllPending ? "收起待审列表" : `展开全部 ${pending.length} 条待审`}
+                  </button>
+                ) : null}
               </div>
             ) : null}
             {approved.length === 0 ? (
@@ -348,7 +354,8 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                 还没有已通过的素材。点「自动找素材」搜完后，在上方待审区点「通过」就能在这里勾选使用（不用去设置页）。
               </p>
             ) : (
-              <div style={{ display: "grid", gap: 6 }}>
+              <div style={{ display: "grid", gap: 6, marginBottom: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-soft)" }}>已通过（勾选后随盲盒注入；先点「深读抽结构」，再勾选）：</div>
                 {approved.map((m) => (
                   <div key={m.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12.5 }}>
                     <input type="checkbox" checked={selectedIds.includes(m.id)} onChange={() => toggle(m.id)} style={{ marginTop: 3 }} />
@@ -358,15 +365,26 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                       {m.structure ? (
                         <span style={{ color: "var(--ink-faint)", fontSize: 11 }}> · 已深读{m.extractionSource === "model" ? "（模型抽结构）" : "（启发式粗抽）"}</span>
                       ) : null}
-                      <br />
-                      <span style={{ color: "var(--ink-soft)" }}>{m.snippet || "（无摘要）"}</span>
+                      <span
+                        title={m.snippet || ""}
+                        style={{
+                          display: "-webkit-box",
+                          WebkitLineClamp: 1,
+                          WebkitBoxOrient: "vertical",
+                          overflow: "hidden",
+                          color: "var(--ink-soft)",
+                          marginTop: 2,
+                        }}
+                      >
+                        {m.snippet || "（无摘要）"}
+                      </span>
                       {m.structure ? (
-                        <>
-                          <br />
-                          <span style={{ color: "var(--ink-soft)" }}>
-                            结构：{[m.structure.payer ? `${m.structure.payer}付出${m.structure.cost || "?"}` : "", m.structure.gain ? `换「${m.structure.gain}」` : "", m.structure.constraint ? `限制：${m.structure.constraint}` : ""].filter(Boolean).join("；")}
+                        <details style={{ marginTop: 2 }}>
+                          <summary style={{ fontSize: 11.5, color: "var(--ink-faint)", cursor: "pointer" }}>查看已抽结构</summary>
+                          <span style={{ color: "var(--ink-soft)", fontSize: 12 }}>
+                            {[m.structure.payer ? `${m.structure.payer}付出${m.structure.cost || "?"}` : "", m.structure.gain ? `换「${m.structure.gain}」` : "", m.structure.constraint ? `限制：${m.structure.constraint}` : ""].filter(Boolean).join("；")}
                           </span>
-                        </>
+                        </details>
                       ) : null}
                     </span>
                     <button
@@ -386,7 +404,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                 <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-soft)", marginBottom: 4 }}>
                   已深读素材生成的缺口卡（勾选素材开盲盒时自动注入）：
                 </div>
-                <div style={{ display: "grid", gap: 6, maxHeight: 240, overflowY: "auto", paddingRight: 4 }}>
+                <div style={{ display: "grid", gap: 6 }}>
                   {gapCards.map((c) => (
                     <div key={c.id} className="provider-card" style={{ margin: 0, padding: "8px 10px", fontSize: 12.5 }}>
                       <div>
@@ -418,6 +436,9 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                           </div>
                           {f.rule ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 4 }}><strong>规则：</strong>{f.rule}</div> : null}
                           {f.derivation ? <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 2 }}>推导：{f.derivation}</div> : null}
+                          {f.tooLong ? (
+                            <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 2 }}>闪念偏长（超过34字，多半写成了说明书）</div>
+                          ) : null}
                           {f.similarityRisk ? (
                             <div style={{ fontSize: 11.5, color: "var(--danger, #b00020)", marginTop: 2 }}>⚠ 与来源文本过于接近（疑似复刻），慎用</div>
                           ) : null}
