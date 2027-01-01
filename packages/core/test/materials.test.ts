@@ -868,10 +868,13 @@ describe("materials: xuanhuan flashes must pick a sub-genre base pack (v1)", () 
 
   it("xuanhuan genre block injects all six subpacks and requires cross-subpack coverage", () => {
     const { system } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
-    for (const name of ["宗门修仙", "武道王朝", "家族修仙", "御兽召唤", "领主种田", "禁区神魔"]) {
+    for (const name of ["宗门修仙", "武道王朝", "家族修仙", "御兽召唤", "领主种田", "禁区神魔", "洪荒神话", "诸天无限", "序列职业", "高武学院", "废土猎兽", "长生苟道"]) {
       expect(system).toContain(name);
     }
     expect(system).toContain("契约位天生定死");
+    expect(system).toContain("【配给价格锁】");
+    expect(system).toContain("圣人之位有数");
+    expect(system).toContain("奖励点与支线剧情被主神垄断");
     expect(system).toContain("子范式包");
     expect(system).toContain("6 条至少覆盖 3 个不同子范式");
     expect(system).toContain("node 字段以子范式名开头");

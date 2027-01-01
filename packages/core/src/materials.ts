@@ -880,7 +880,7 @@ export function buildGapFlashPrompt(card: MaterialGapCard, genres: string[] = []
         ...activeGenres.map((g) => {
           const e = findEngine(g);
           return e
-            ? `【${e.genre}】核心快感：${e.corePleasure}｜舞台：${e.worldFeel}｜切忌：${e.notThis}${e.scarcitySeeds?.length ? `｜底座稀缺节点种子（仅启发、不是清单上限，须现场推导新的）：${e.scarcitySeeds.join("；")}` : ""}${e.subPacks?.length ? `｜子范式包（先选一个子底座，节点必须在所选子包的稀缺逻辑内推导）：${e.subPacks.map((sp) => `${sp.name}（${sp.powerSystem}）：${sp.scarcitySeeds.join("；")}`).join("｜")}` : ""}`
+            ? `【${e.genre}】核心快感：${e.corePleasure}｜舞台：${e.worldFeel}｜切忌：${e.notThis}${e.scarcitySeeds?.length ? `｜底座稀缺节点种子（仅启发、不是清单上限，须现场推导新的）：${e.scarcitySeeds.join("；")}` : ""}${e.subPacks?.length ? `｜子范式包（先选一个子底座，节点必须在所选子包的稀缺逻辑内推导）：${e.subPacks.map((sp) => `${sp.name}（${sp.powerSystem}；切忌：${sp.notThis ?? ""}）：${sp.scarcitySeeds.join("；")}`).join("｜")}` : ""}`
             : `【${g}】按题材名本身的世界观、舞台与爽点写，不要写成现代都市打工日常。`;
         }),
         "转译铁律：来源缺口里的具体名词（房子/账号/流量/流水/平台/摊位等）禁止原样进入新世界，必须换成题材内对应物（如玄幻里：收入→灵石供奉、粉丝→声望气运、房子→洞府传承席位、平台派单→宗门任务榜）；推导句写结构对应关系（如'休息即停流→闭关即断供'），不写名词对应。",
