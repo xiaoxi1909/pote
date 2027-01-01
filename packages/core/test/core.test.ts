@@ -1079,6 +1079,13 @@ describe("@novelos/core multi-model config & spark seeds", () => {
     const plans = Array.from({ length: 15 }, (_, i) => wildSparkSlotPlan(i));
     expect(plans.filter((pl) => pl.ruleType === "汇率型")).toHaveLength(1);
     expect(new Set(plans.slice(0, 4).map((pl) => pl.seatKind)).size).toBe(4);
+    // v13 species rotation: the user's ledger-sum example is ONE species and
+    // may appear at most twice in a 15-slot box; neighbours never share one.
+    expect(plans.filter((pl) => pl.species === "归属改写型")).toHaveLength(2);
+    expect(new Set(plans.map((pl) => pl.species)).size).toBe(8);
+    for (let i = 1; i < plans.length; i++) {
+      expect(plans[i]!.species).not.toBe(plans[i - 1]!.species);
+    }
     expect(new Set(plans.map((pl) => pl.ruleType)).size).toBe(4);
     const xh15 = rollWildCollisions(["玄幻脑洞"], 15);
     expect(new Set(xh15.map((c) => c.anchor)).size).toBe(15);
@@ -1271,7 +1278,10 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(joinedPrompts).toContain("先写账本，再定节点，最后谈动作");
       expect(joinedPrompts).toContain("删除测试");
       expect(joinedPrompts).toContain("数字必须能进公式");
-      expect(joinedPrompts).toContain("账本审");
+      expect(joinedPrompts).toContain("机制审");
+      expect(joinedPrompts).toContain("机制物种");
+      expect(joinedPrompts).toContain("反同构令");
+      expect(joinedPrompts).not.toContain("规则句优先写成账本句");
       expect(joinedPrompts).toContain("仪式触发掉落");
       expect(joinedPrompts).not.toContain("主角每隔 1-3 章就能亲手反复做的一个具体动作");
       // deterministic backstop: ritual trigger with no calculable relation flags;
