@@ -8,6 +8,8 @@ import {
   buildMaterialBlock,
   buildAutoMaterialQueries,
   buildGapBlock,
+  buildGapFlashPrompt,
+  sanitizeGapFlashes,
   buildGapCards,
   deepReadMaterial,
   extractStructureHeuristic,
@@ -458,5 +460,34 @@ describe("materials: auto queries from page context", () => {
     const qs = buildAutoMaterialQueries({});
     expect(qs.length).toBeGreaterThan(0);
     expect(qs.every((q) => q.length > 0 && q.length <= 60)).toBe(true);
+  });
+});
+
+describe("materials: gap card flash flipping guardrails", () => {
+  const card = {
+    id: "gap-test",
+    label: "休息就没钱",
+    desire: "月入六七千兜底，攒钱换低楼层房子",
+    resistance: "直播涨粉远低于预期，休息就没钱，流量神话与真实账本落差巨大",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "32岁在这个行业上升空间已经不大", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("flags copycat flashes that reuse source wording", () => {
+    const out = sanitizeGapFlashes([
+      { flash: "32岁夜市小摊青年靠直播涨粉，休息就没钱，月入六七千攒钱换低楼层房子", rule: "r", derivation: "d" },
+      { flash: "61岁典当行老掌柜发现老当票能兑换十年估价眼力，每兑一次必须亲手抄一遍账本", rule: "r", derivation: "d" },
+    ], card);
+    expect(out).toHaveLength(2);
+    expect(out[0]!.similarityRisk).toBe(true);
+    expect(out[1]!.similarityRisk).toBe(false);
+  });
+
+  it("flip prompt forbids copying source domain and requires variable swaps", () => {
+    const { system } = buildGapFlashPrompt(card);
+    expect(system).toContain("禁止复刻");
+    expect(system).toContain("换两个变量");
+    expect(system).toContain("渴望 → 主角想要的状态");
   });
 });

@@ -28,6 +28,7 @@ import {
   ModelOutputError,
   buildMaterialBlock,
   buildAutoMaterialQueries,
+  generateGapFlashes,
   buildGapBlock,
   buildGapCards,
   deepReadMaterial,
@@ -353,6 +354,30 @@ async function handleApi(
       sendJson(res, 200, { item });
     } catch (err) {
       sendJson(res, 502, { error: err instanceof Error ? err.message : "深读失败" });
+    }
+    return true;
+  }
+
+  // 缺口卡翻转生成闪念：食材（结构/缺口）→ 灵感候选（强制换身份与规则载体，禁复刻来源）。
+  const gapFlashMatch = pathname.match(/^\/api\/materials\/gaps\/([^/]+)\/flash$/);
+  if (method === "POST" && gapFlashMatch) {
+    const models = loadModelsConfig(store);
+    const provider = getProviderForRole(models, "spark");
+    if (!provider || !isProviderConfigured(provider)) {
+      sendJson(res, 400, { error: "请先配置并启用「构思火花」模型 API Key，再用缺口卡生成闪念" });
+      return true;
+    }
+    const cards = buildGapCards(new MaterialLibrary(store).list({ status: "approved" }));
+    const card = cards.find((c) => c.id === decodeURIComponent(gapFlashMatch[1]!));
+    if (!card) {
+      sendJson(res, 404, { error: "缺口卡不存在（素材可能尚未通过审核或未深读抽结构）" });
+      return true;
+    }
+    try {
+      const flashes = await generateGapFlashes(provider, card);
+      sendJson(res, 200, { card, flashes });
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "闪念生成失败" });
     }
     return true;
   }

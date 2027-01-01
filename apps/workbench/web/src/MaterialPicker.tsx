@@ -87,6 +87,8 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
   const [busy, setBusy] = useState(false);
   const [deepReadingId, setDeepReadingId] = useState<string | null>(null);
   const [gapCards, setGapCards] = useState<GapCardPreview[]>([]);
+  const [flashBusyId, setFlashBusyId] = useState<string | null>(null);
+  const [flashesByCard, setFlashesByCard] = useState<Record<string, Array<{ flash: string; rule: string; derivation: string; similarityRisk: boolean }>>>({});
   const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -182,6 +184,23 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
       await load();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "批量拒绝失败", "error");
+    }
+  };
+
+  // 用一张缺口卡翻转生成闪念：结构是食材，这一步才是灵感（强制换身份与规则载体）。
+  const generateFlash = async (cardId: string) => {
+    setFlashBusyId(cardId);
+    try {
+      const res = await api<{ flashes: Array<{ flash: string; rule: string; derivation: string; similarityRisk: boolean }> }>(
+        `/api/materials/gaps/${encodeURIComponent(cardId)}/flash`,
+        { method: "POST" },
+      );
+      setFlashesByCard((prev) => ({ ...prev, [cardId]: res.flashes }));
+      onNotify(`已从缺口卡翻转生成 ${res.flashes.length} 条闪念候选`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "闪念生成失败", "error");
+    } finally {
+      setFlashBusyId(null);
     }
   };
 
@@ -374,6 +393,22 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                           ) : null}
                         </div>
                       ) : null}
+                      <div style={{ marginTop: 6 }}>
+                        <button className="btn btn-sm btn-primary" disabled={flashBusyId === c.id} onClick={() => void generateFlash(c.id)}>
+                          {flashBusyId === c.id ? "翻转生成中…" : "用这张卡生成闪念"}
+                        </button>
+                        <span style={{ fontSize: 11.5, color: "var(--ink-faint)", marginLeft: 8 }}>强制换身份与规则载体，不复刻来源</span>
+                      </div>
+                      {(flashesByCard[c.id] ?? []).map((f, i) => (
+                        <div key={i} style={{ marginTop: 6, paddingTop: 6, borderTop: "1px dashed var(--border, #ddd)" }}>
+                          <div style={{ fontWeight: 600 }}>{i + 1}. {f.flash}</div>
+                          {f.rule ? <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>规则：{f.rule}</div> : null}
+                          {f.derivation ? <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>推导：{f.derivation}</div> : null}
+                          {f.similarityRisk ? (
+                            <span style={{ fontSize: 11.5, color: "var(--danger, #b00020)" }}>⚠ 与来源文本过于接近（疑似复刻），慎用</span>
+                          ) : null}
+                        </div>
+                      ))}
                     </div>
                   ))}
                 </div>
