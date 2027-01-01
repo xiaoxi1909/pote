@@ -449,7 +449,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                           {f.cost ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 2 }}><strong>代价曲线：</strong>{f.cost}</div> : null}
                           {f.derivation ? <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 2 }}>推导：{f.derivation}</div> : null}
                           {f.dispenserRisk ? (
-                            <div style={{ fontSize: 11.5, color: "var(--danger, #b00020)", marginTop: 2 }}>⚠ 器物吐奖嫌疑：奖励像由碑/炉/神像等道具自动掉落，不是主角劳动产出。慎用。</div>
+                            <div style={{ fontSize: 11.5, color: "var(--danger, #b00020)", marginTop: 2 }}>⚠ 触发掉落嫌疑：奖励像由道具无逻辑掉落（没有输入→计算→输出），不是机制算出的产出。慎用。</div>
                           ) : null}
                           {f.limitRisk ? (
                             <div style={{ fontSize: 11.5, color: "var(--danger, #b00020)", marginTop: 2 }}>⚠ 半条限制存疑：须写成「只能/必须/否则」且成功时也咬人，不能只列交出旧物的清单。</div>

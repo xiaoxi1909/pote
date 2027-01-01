@@ -905,7 +905,9 @@ describe("materials: no object-dispenser flashes; kind plan + half-rule limit re
 
   it("prompt bans object-dispenser triggers, requires limit field and per-slot kind plan", () => {
     const { system, user } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
-    expect(system).toContain("禁器物吐奖");
+    expect(system).toContain("机制逻辑铁律");
+    expect(system).toContain("拼多多带砍价的价格衰减");
+    expect(system).toContain("输入→计算→输出");
     expect(system).toContain("半条限制");
     expect(system).toContain('"kind"');
     expect(system).toContain('"limit"');
