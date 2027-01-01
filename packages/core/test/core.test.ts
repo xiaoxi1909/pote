@@ -1145,6 +1145,7 @@ describe("@novelos/core multi-model config & spark seeds", () => {
               brainholeRule: `第${g}号主角每次亲手判定真线索必得一页可调动的档案当场生效`,
               halfRule: `第${g}号只能对悬赏委托用且判定错一次就失去接单资格`,
               repeatLoop: `第${g}号每次接委托都亲手验货定性并记入档案`,
+              node: `宗门修仙·功法丹药配给——长老会垄断——外门买不到｜撬点：第${g}号配给核验的发放环节`,
               originPath: `路${(g % 6) + 1}溯源`,
             };
           }),
@@ -1258,6 +1259,7 @@ describe("@novelos/core multi-model config & spark seeds", () => {
       expect(res.fresh.every((f) => f.boon.length > 0 && f.witness.length > 0 && f.assetLedger.length > 0)).toBe(true);
       expect(res.fresh.every((f) => f.assetLedger.length <= 150 && f.seat.length <= 150)).toBe(true);
       expect(res.fresh.every((f) => f.brainholeRule.length >= 8 && f.halfRule.length >= 4 && f.repeatLoop.length >= 4)).toBe(true);
+      expect(res.fresh.every((f) => (f.node ?? "").includes("撬点"))).toBe(true);
       expect(res.fresh.every((f) => typeof f.noveltyScore === "number" && typeof f.longevityScore === "number")).toBe(true);
       // v12 five dims are real numbers on kept cards; 可用性 is their structural mean (idx>=2: (9+8+8+9)/4 = 9 -> 8.5 rounds 8 or 9)
       expect(res.fresh.every((f) => typeof f.understandScore === "number" && typeof f.agencyScore === "number" && typeof f.limitScore === "number" && typeof f.stabilityScore === "number" && typeof f.marketScore === "number")).toBe(true);

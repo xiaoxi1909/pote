@@ -198,6 +198,7 @@ export function App() {
       halfRule?: string;
       repeatLoop?: string;
       originPath?: string;
+      node?: string;
       understandScore?: number;
       agencyScore?: number;
       limitScore?: number;
@@ -234,6 +235,7 @@ export function App() {
       halfRule?: string;
       repeatLoop?: string;
       originPath?: string;
+      node?: string;
       understandScore?: number;
       agencyScore?: number;
       limitScore?: number;
@@ -255,8 +257,8 @@ export function App() {
     try { return JSON.parse(localStorage.getItem("novelos.wildDisliked.v1") ?? "[]") as string[]; } catch { return []; }
   });
   const [hiddenWildIds, setHiddenWildIds] = useState<string[]>([]);
-  const rememberWildExample = (kind: "liked" | "disliked", w: { hookLabel: string; spark: string; engine?: string; boon?: string; bane?: string; brainholeRule?: string; halfRule?: string; repeatLoop?: string }) => {
-    const line = `${w.hookLabel}：${w.spark}${w.brainholeRule ? `（规则：${w.brainholeRule.slice(0, 34)}｜限制：${(w.halfRule ?? "").slice(0, 22)}｜循环：${(w.repeatLoop ?? "").slice(0, 22)}）` : w.boon ? `（双面：${w.boon.slice(0, 26)}／${(w.bane ?? "").slice(0, 26)}）` : ""}${w.engine ? `（引擎：${w.engine.slice(0, 40)}）` : ""}`;
+  const rememberWildExample = (kind: "liked" | "disliked", w: { hookLabel: string; spark: string; engine?: string; boon?: string; bane?: string; brainholeRule?: string; halfRule?: string; repeatLoop?: string; node?: string }) => {
+    const line = `${w.hookLabel}：${w.spark}${w.brainholeRule ? `（规则：${w.brainholeRule.slice(0, 34)}｜限制：${(w.halfRule ?? "").slice(0, 22)}｜循环：${(w.repeatLoop ?? "").slice(0, 22)}）` : w.boon ? `（双面：${w.boon.slice(0, 26)}／${(w.bane ?? "").slice(0, 26)}）` : ""}${w.node ? `｜节点：${w.node.slice(0, 28)}` : ""}${w.engine ? `（引擎：${w.engine.slice(0, 40)}）` : ""}`;
     if (kind === "liked") {
       setWildLiked((prev) => {
         const next = [...prev.filter((x) => x !== line), line].slice(-12);
@@ -728,7 +730,7 @@ export function App() {
     const tempSeed: LivingSeed = {
       id: w.id,
       entryMode: "concept",
-      sourceNote: `野火种v12真脑洞（${w.genre} · ${w.ruleType ?? "规则"}）规则：${w.brainholeRule ?? w.spark}｜限制：${w.halfRule ?? "—"}｜循环：${w.repeatLoop ?? "—"}`,
+      sourceNote: `野火种v12真脑洞（${w.genre} · ${w.ruleType ?? "规则"}）规则：${w.brainholeRule ?? w.spark}｜限制：${w.halfRule ?? "—"}｜循环：${w.repeatLoop ?? "—"}｜节点：${w.node ?? "—"}`,
       title: w.hookLabel,
       oneLiner: w.spark,
       aliveFactor: w.verdict,
@@ -1636,6 +1638,7 @@ export function App() {
                             <div><strong style={{ color: "var(--ink)" }}>脑洞规则{w.ruleType ? `（${w.ruleType}）` : ""}：</strong>{w.brainholeRule}</div>
                             {w.halfRule && <div><strong style={{ color: "var(--ink)" }}>半条限制：</strong>{w.halfRule}</div>}
                             {w.repeatLoop && <div><strong style={{ color: "var(--ink)" }}>重复循环：</strong>{w.repeatLoop}</div>}
+                            {w.node && <div><strong style={{ color: "var(--ink)" }}>改写节点：</strong>{w.node}</div>}
                             {w.originPath && <div style={{ color: "var(--ink-faint)" }}>溯源：{w.originPath}</div>}
                           </div>
                         )}

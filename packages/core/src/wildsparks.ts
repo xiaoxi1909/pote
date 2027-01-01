@@ -344,6 +344,8 @@ export interface WildSpark {
   halfRule: string;
   repeatLoop: string;
   originPath: string;
+  /** 改写节点（种子阶段冻结）：子范式·稀缺物——垄断者——铁律｜撬点：经手环节或边界。 */
+  node?: string;
   /** v12 五维分：秒懂度 / 独占主动度 / 半条限制张力 / 长线稳定性 / 市场参考 */
   understandScore: number;
   agencyScore: number;
@@ -478,6 +480,7 @@ const SeedBatchSchema = z.object({
         ruleType: capped(1, 16),
         halfRule: capped(4, 70),
         repeatLoop: capped(4, 80),
+        node: z.string().max(140).optional().default(""),
         originPath: capped(1, 28),
       }),
     )
@@ -498,6 +501,7 @@ const SEED_SYSTEM_V12 = `你是资深连载作者，先交「真脑洞种子」�
 - 「halfRule」半条限制：用只能/必须/否则写清卡在动作上的那一条。关键：限制必须在「成功执行」时也咬人（成功本身缩小可选对象、逼他做反常事、得到即欠债、名声越大条件越苛），不许只是「做错就作废」的触发条件复读——「必须亲手做X否则落空」单独不算限制。好限制的形状：只能对特定对象用（资源池被卡）、必须付出可见的真金白银/时间、成功会侵蚀下一次的条件。空话（「无限制」「随便用」）直接不合格。
 - 「repeatLoop」重复循环：主角每隔 1-3 章就能亲手反复做的一个具体动作，且对象/资源会不断补充（写清从哪来新人/新对象）。触发开关必须攥在主角自己手里：禁止等客人上门、禁止等被打伤/被骂/被追杀才发动、禁止出去找野兽野物碰运气、禁止兑现拖到数月数年后（中间没有可兑现的利息）。等待型、被动型、长延迟型循环一律不合格。
 - 「ruleType」填上四句型之一；「originPath」填溯源来路之一（见下）。
+【先定节点·再选句型】每颗种子先从所属赛道底座挑一个真稀缺节点（三元组：稀缺物—垄断者—普通人铁律；玄幻须先选子范式底座——宗门修仙/武道王朝/家族修仙/御兽召唤/领主种田/禁区神魔/洪荒神话/诸天无限/序列职业/高武学院/废土猎兽/长生苟道，子包见 USER），再找撬点（垄断者经手的环节/铁律边界条件/垄断者利益缺口），最后才按计划句型焊规则句。node 字段写「<子范式名·稀缺物>——<垄断者>——<铁律>｜撬点：<环节或边界>」。到账半不限于变强：活命、长寿、被认可、归属、自由退出、护住亲人、得知真相、安稳度日都可作回报，不要默认全写变强升级。机制必须有输入→计算→输出（投入什么、按什么比例/门槛/进度、出什么），禁止呵气/敲击/按压道具碰一下就掉落的无逻辑触发；移植现代机制必须带原生逻辑（拼多多=砍价衰减+拼单门槛+补贴兜底、结算=午夜按当日行为汇总、签到=连续累进、拼单/充值=付现绕过资格），禁止只贴系统/商城名词的空壳。
 【溯源六路】（每颗种子选一路，并在 originPath 写明）
 路1 老话/成语字面化成主角铁律（如「天道酬勤」字面执行）；路2 游戏真实机制搬运只改一个参数；路3 老梗只反写一个默认参数（如把「莫欺少年穷」的少年换成老年）；路4 现实制度/职业搬进题材并换掉利益规则；路5 关系里「谁欠谁/谁离不开谁」倒转；路6 负面情绪或想摆烂的心态拧成主角必须主动去做的一件正经事。
 【五算子】（在规则句里至少用一个）条件半反转（只能对特定对象）；损耗豁免（失败/损耗免掉一项）；汇率重估（A=B画等号并逼主角把生活改成算账）；自锁闭环（奖励自带会回头咬他的副作用）；关系筹码倒转（变强弱方手握对方离不开的东西）。
@@ -507,7 +511,7 @@ const SEED_SYSTEM_V12 = `你是资深连载作者，先交「真脑洞种子」�
 【四禁区】签到换地名冒充脑洞；纯倍率加零（给得多但没有新动作）；一次性多选礼包（选完就没了，没有可重复循环）；触发开关交给不可控外人或靠外部死亡。四类一律不许交。
 【禁令】禁止身体改造类钩子（器官、血肉、缝刻吞压）；禁止机构流程词（登记/收编/抄录/入册）；禁止主语不是主角的世界规则；主角姓名禁止用数字后缀（「X三/X九」式命名是模板痕迹，真实人名各不相同）。
 【作者的尺子】USER 里若有作者亲手选中/毙掉的卡，学选中卡规则句的秒懂与限制成色，避开被毙卡的毛病。
-返回严格 JSON：{"seeds":[{"index":0,"hookLabel":"3-7字短标签","genre":"所属赛道（USER清单之一）","flavor":"气质标签（≤10字）","ruleType":"结算型/汇率型/条件半反转型/闭环错位型","brainholeRule":"主角规则句，20-45字","halfRule":"只能/必须/否则的半条限制，≤30字","repeatLoop":"主角反复亲手做的一个具体动作，≤35字","originPath":"溯源来路短语≤14字，如路1老话字面化"}]}。`;
+返回严格 JSON：{"seeds":[{"index":0,"hookLabel":"3-7字短标签","genre":"所属赛道（USER清单之一）","flavor":"气质标签（≤10字）","ruleType":"结算型/汇率型/条件半反转型/闭环错位型","brainholeRule":"主角规则句，20-45字","halfRule":"只能/必须/否则的半条限制，≤30字","repeatLoop":"主角反复亲手做的一个具体动作，≤35字","node":"改写节点：<子范式·稀缺物>——<垄断者>——<铁律>｜撬点：<环节或边界>","originPath":"溯源来路短语≤14字，如路1老话字面化"}]}。`;
 
 const LedgerBatchSchema = z.object({
   ledgers: z
@@ -648,6 +652,7 @@ interface LedgerItem {
 }
 
 interface FreeSpark extends LedgerItem {
+  node: string;
   brainholeRule: string;
   ruleType: string;
   halfRule: string;
@@ -733,7 +738,7 @@ export async function generateWildSparks(
   const genreGuide = [...new Set(activeGenres.map((g) => resolveEngine(g).genre))]
     .map((g) => {
       const e = resolveEngine(g);
-      return `【${e.genre}】核心快感：${e.corePleasure}｜舞台：${e.worldFeel}｜切忌：${e.notThis}`;
+      return `【${e.genre}】核心快感：${e.corePleasure}｜舞台：${e.worldFeel}｜切忌：${e.notThis}${e.scarcitySeeds?.length ? `｜底座稀缺节点种子（仅启发、非清单上限，须现场推导新的）：${e.scarcitySeeds.join("；")}` : ""}${e.subPacks?.length ? `｜子范式包（先选子底座，节点在子包内推导，种子带撬点）：${e.subPacks.map((sp) => `${sp.name}（${sp.powerSystem}；切忌：${sp.notThis ?? ""}）：${sp.scarcitySeeds.join("；")}`).join("｜")}` : ""}`;
     })
     .join("\n");
 
@@ -791,7 +796,7 @@ export async function generateWildSparks(
     const seedsByIdx = new Map(seedRes.data.seeds.map((sd) => [sd.index, sd]));
     const seedText =
       seedRes.data.seeds.length > 0
-        ? `\n【冻结真脑洞种子】（逐条围绕它长账本，编号对应，不许偷换规则句/限制/循环；主角处境类别见每条头部，账本 seat 必须落在该类别）\n${seedRes.data.seeds.map((sd) => `[${sd.index}]（${sd.genre}·${sd.ruleType}·${planForSlot(b * batchSize + sd.index).seatKind}·${sd.originPath}）${sd.hookLabel}：规则句「${sd.brainholeRule}」｜半条限制：「${sd.halfRule}」｜重复循环：「${sd.repeatLoop}」`).join("\n")}`
+        ? `\n【冻结真脑洞种子】（逐条围绕它长账本，编号对应，不许偷换规则句/限制/循环；主角处境类别见每条头部，账本 seat 必须落在该类别）\n${seedRes.data.seeds.map((sd) => `[${sd.index}]（${sd.genre}·${sd.ruleType}·${planForSlot(b * batchSize + sd.index).seatKind}·${sd.originPath}）${sd.hookLabel}：规则句「${sd.brainholeRule}」｜半条限制：「${sd.halfRule}」｜重复循环：「${sd.repeatLoop}」｜节点：「${sd.node}」`).join("\n")}`
         : "";
 
     // ① 世界账本（围绕冻结种子）
@@ -825,7 +830,7 @@ export async function generateWildSparks(
       .map((l, i) => {
         const idx = typeof l.index === "number" ? l.index : i;
         const sd = seedsByIdx.get(idx);
-        return `[${idx}]（${l.genre}）规则句：${sd?.brainholeRule ?? "（无）"}｜半条限制：${sd?.halfRule ?? "（无）"}｜重复循环：${sd?.repeatLoop ?? "（无）"} ｜ 一句话底座：${l.worldOrder} ｜ 兑现面：${l.boon} ｜ 咬人面：${l.bane} ｜ 见证者：${l.witness} ｜ 资产总账：${l.assetLedger} ｜ 对手利益：${l.opponentInterest} ｜ 主角处境：${l.seat}`;
+        return `[${idx}]（${l.genre}）规则句：${sd?.brainholeRule ?? "（无）"}｜节点：${sd?.node ?? "（无）"}｜半条限制：${sd?.halfRule ?? "（无）"}｜重复循环：${sd?.repeatLoop ?? "（无）"} ｜ 一句话底座：${l.worldOrder} ｜ 兑现面：${l.boon} ｜ 咬人面：${l.bane} ｜ 见证者：${l.witness} ｜ 资产总账：${l.assetLedger} ｜ 对手利益：${l.opponentInterest} ｜ 主角处境：${l.seat}`;
       })
       .join("\n");
     const deriveUser = [
@@ -851,6 +856,7 @@ export async function generateWildSparks(
       const led = ledgerByIdx.get(sp.index) ?? ledgerByIdx.get(sp.index - 0) ?? ledgers[0];
       if (!led) continue;
       const item: FreeSpark = {
+        node: seedsByIdx.get(sp.index)?.node ?? seedsByIdx.get(led.index)?.node ?? "",
         brainholeRule: seedsByIdx.get(sp.index)?.brainholeRule ?? seedsByIdx.get(led.index)?.brainholeRule ?? "",
         ruleType: seedsByIdx.get(sp.index)?.ruleType ?? seedsByIdx.get(led.index)?.ruleType ?? "",
         halfRule: seedsByIdx.get(sp.index)?.halfRule ?? seedsByIdx.get(led.index)?.halfRule ?? "",
@@ -878,7 +884,7 @@ export async function generateWildSparks(
       }
       collected.push(scrubbed.card);
       avoidAngles.push(
-        `${item.hookLabel}｜规则（${item.ruleType}）：${item.brainholeRule.slice(0, 30)}｜限制：${item.halfRule.slice(0, 18)}｜循环：${item.repeatLoop.slice(0, 18)}｜见证者：${item.witness.slice(0, 18)}｜资产：${item.assetLedger.slice(0, 18)}：${item.engine.slice(0, 24)}`,
+        `${item.hookLabel}｜规则（${item.ruleType}）：${item.brainholeRule.slice(0, 30)}｜限制：${item.halfRule.slice(0, 18)}｜循环：${item.repeatLoop.slice(0, 18)}｜节点：${(item.node ?? "").slice(0, 22)}｜见证者：${item.witness.slice(0, 18)}｜资产：${item.assetLedger.slice(0, 18)}：${item.engine.slice(0, 24)}`,
       );
     }
   }
@@ -915,6 +921,7 @@ export async function generateWildSparks(
         halfRule: item.halfRule,
         repeatLoop: item.repeatLoop,
         originPath: item.originPath,
+        node: item.node ?? "",
         understandScore: 4,
         agencyScore: 4,
         limitScore: 3,
@@ -1028,6 +1035,7 @@ export async function generateWildSparks(
       halfRule: a.halfRule,
       repeatLoop: a.repeatLoop,
       originPath: a.originPath,
+      node: a.node ?? "",
       understandScore: rev?.understandScore ?? score,
       agencyScore: rev?.agencyScore ?? score,
       limitScore: rev?.limitScore ?? score,
