@@ -544,3 +544,42 @@ describe("materials: gap flash wrapper-shape tolerance", () => {
     expect(sanitizeGapFlashes({ totally: " unrelated" }, card)).toHaveLength(0);
   });
 });
+
+describe("materials: gap flash output contract and cards wrapper", () => {
+  const card = {
+    id: "gap-contract",
+    label: "休息就没钱",
+    desire: "月入六七千兜底",
+    resistance: "休息就没钱",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "上升空间已经不大", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("prompt pins the exact JSON contract (root cause: model improvises wrappers)", () => {
+    const { system } = buildGapFlashPrompt(card);
+    expect(system).toContain('"flashes"');
+    expect(system).toContain('"flash"');
+    expect(system).toContain("禁止用 cards");
+  });
+
+  it("accepts the actual observed {cards:[...]} wrapper with Chinese item keys", () => {
+    const raw = { cards: [
+      { "闪念句": "61岁典当行老掌柜的老当票能兑换十年估价眼力", "世界规则": "每兑一次必须亲手抄一遍账本", "对应缺口": "渴望兜底→当票变货币" },
+      { "灵感": "49岁夜班护工把夜班时长兑成白天的清醒记忆" },
+    ]};
+    const out = sanitizeGapFlashes(raw, card);
+    expect(out).toHaveLength(2);
+    expect(out[0]!.flash).toContain("典当行老掌柜");
+    expect(out[0]!.rule).toContain("抄一遍账本");
+    expect(out[0]!.derivation).toContain("当票变货币");
+    expect(out[1]!.flash).toContain("夜班护工");
+  });
+
+  it("unwraps JSON-encoded string payloads", () => {
+    const inner = JSON.stringify({ cards: [{ flash: "字符串包装里的闪念条目典当行" }] });
+    const out = sanitizeGapFlashes({ cards: inner }, card);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.flash).toContain("典当行");
+  });
+});
