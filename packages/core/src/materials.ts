@@ -788,6 +788,10 @@ export function buildAutoMaterialQueries(ctx: AutoMaterialContext): string[] {
 export interface GapFlash {
   flash: string;
   rule: string;
+  /** 持续引擎：得手后门槛如何再生、谁动手。没有它闪念只是一次性段子。 */
+  engine: string;
+  /** 代价曲线：代价如何随使用次数变贵。 */
+  cost: string;
   derivation: string;
   /** flash 超过 34 字（闪念应短而有画面，过长多半写成了说明书）。 */
   tooLong: boolean;
@@ -817,12 +821,13 @@ export function buildGapFlashPrompt(card: MaterialGapCard, genres: string[] = []
     "【先懂什么是闪念】闪念是一句话的傻瓜因果：一个具体可见的动作 + 一个反常的即时获益。正例（只学形态、禁止照抄）：晒太阳就变强；越挨骂灵石越多；哭得越惨悟性越高；睡一觉涨一年修为。反例（禁止这样写）：三十七岁符匠被宗门判作年迈，他改刻符纹为按息计酬的宗门税符，每刻一符便抵三日寿。——术语叠术语、没有画面、像设定说明书。",
     "写法：先找到一条傻瓜因果（做X就得Y）——X必须是身体能做的具体动作（晒/睡/吃/哭/走/数/种/敲），Y必须是立刻到账的获益（变强/赚钱/长寿/被供奉）；闪念句只写这一因果，不许把规则全文塞进去，不许堆超过两个抽象名词。",
     "翻转：渴望→即时获益Y；阻力最痛的一条→动作的门槛或代价（做X有条件、停X就断供）；题材只换身份与场所的外衣，不换因果骨架。",
-    "硬约束：1) 每条至少换两个变量——身份处境与规则载体，不得沿用来源行业与关键名词；2) flash≤30字且含具体动作动词；3) rule一句话≤45字，只写循环（做X→得Y→被迫继续做X），不要展开成设定说明书；4) derivation≤40字，只写结构对应「渴望→Y；阻力→门槛」，禁止硬配名词。",
+    "【必须能持续】闪念只是入口。每条必须另给 engine（持续引擎：动作得手后，世界如何抬高门槛再生新缺口——涨价/同行挤入/被上位者圈占收编/资源枯竭，任选并写清是谁动手）和 cost（代价曲线：第一次便宜、第十次要命，代价随次数如何变贵）。没有引擎和代价递增的闪念只是段子，不许输出。",
+    "硬约束：1) 每条至少换两个变量——身份处境与规则载体，不得沿用来源行业与关键名词；2) flash≤30字且含具体动作动词；3) rule一句话≤45字，只写循环（做X→得Y→被迫继续做X）；4) derivation≤45字，必须点名缺口卡渴望/阻力里的核心短语做锚点，写成「渴望<原话核心词>→Y；阻力<原话核心词>→门槛」，禁止用'稳定收入'这类空话、禁止硬配名词。",
     ...genreBlock,
-    "生成 6 条，句型互不相同（动作获益型/行为条件型/身份错位型/规则字面化型轮转）；宁可短而空灵，不要长而周全。",
+    "生成 6 条，句型轮转（动作获益型/行为条件型/身份错位型/规则字面化型），且至少两条不是'做动作得资源'型（用身份错位或状态反转）；宁可短而空灵，不要长而周全。",
     "【输出契约·铁律】只输出一个 JSON 对象，顶层键必须且只能是小写英文 flashes（禁止用 cards/items/闪念列表 等任何其它包装键），结构严格如下：",
-    "{\"flashes\":[{\"flash\":\"一句话闪念（≤30字，字符串）\",\"rule\":\"循环说明（≤45字，字符串）\",\"derivation\":\"结构对应（≤40字，字符串）\"}]}",
-    "每条的键必须且只能是小写英文 flash、rule、derivation，值必须是字符串；禁止中文键名、禁止 Markdown、禁止任何解释文字。输入里的缺口卡术语（cards/渴望/阻力）只是内容，不是输出键名。",
+    "{\"flashes\":[{\"flash\":\"一句话闪念（≤30字）\",\"rule\":\"循环说明（≤45字）\",\"engine\":\"持续引擎：成功后门槛如何再生、谁动手（≤70字）\",\"cost\":\"代价曲线：代价如何随次数变贵（≤60字）\",\"derivation\":\"结构对应（点名缺口核心词，≤45字）\"}]}",
+    "每条的键必须且只能是小写英文 flash、rule、engine、cost、derivation，值必须是字符串；禁止中文键名、禁止 Markdown、禁止任何解释文字。输入里的缺口卡术语（cards/渴望/阻力）只是内容，不是输出键名。",
   ].join("\n");
   const user = [
     `渴望：${card.desire || "（未抽出）"}`,
@@ -847,6 +852,8 @@ const GAP_FLASH_ALIASES = {
   flash: ["flash", "闪念", "闪念句", "一句话闪念", "灵感", "idea", "title", "标题", "content", "内容", "text", "sentence", "句子", "hook", "headline", "一句话", "name", "label"],
   rule: ["rule", "规则", "世界规则", "机制说明", "玩法", "setting", "设定", "机制", "brainhole", "脑洞", "loop", "循环"],
   derivation: ["derivation", "推导", "裂变逻辑", "对应缺口", "来源缺口", "理由", "来源", "explain", "说明"],
+  engine: ["engine", "引擎", "持续引擎", "升级", "escalation", "下一墙", "loopEngine", "sustain"],
+  cost: ["cost", "代价", "成本", "代价曲线", "代价递增", "price"],
 } as const;
 
 function pickAliasedField(o: Record<string, unknown>, aliases: readonly string[]): string {
@@ -905,7 +912,7 @@ export function sanitizeGapFlashes(raw: unknown, card: MaterialGapCard): GapFlas
     if (typeof item === "string") {
       const flash = clampText(item, 90);
       if (!flash) continue;
-      out.push({ flash, rule: "", derivation: "", tooLong: flash.length > 34, similarityRisk: flashTextOverlap(flash, sourceText) >= 0.3 });
+      out.push({ flash, rule: "", engine: "", cost: "", derivation: "", tooLong: flash.length > 34, similarityRisk: flashTextOverlap(flash, sourceText) >= 0.3 });
       continue;
     }
     if (typeof item !== "object" || item === null) continue;
@@ -915,6 +922,8 @@ export function sanitizeGapFlashes(raw: unknown, card: MaterialGapCard): GapFlas
     out.push({
       flash,
       rule: clampText(pickAliasedField(o, GAP_FLASH_ALIASES.rule), 180),
+      engine: clampText(pickAliasedField(o, GAP_FLASH_ALIASES.engine), 200),
+      cost: clampText(pickAliasedField(o, GAP_FLASH_ALIASES.cost), 180),
       derivation: clampText(pickAliasedField(o, GAP_FLASH_ALIASES.derivation), 220),
       tooLong: flash.length > 34,
       similarityRisk: flashTextOverlap(flash, sourceText) >= 0.3,

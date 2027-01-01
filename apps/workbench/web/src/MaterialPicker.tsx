@@ -89,7 +89,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
   const [gapCards, setGapCards] = useState<GapCardPreview[]>([]);
   const [flashBusyId, setFlashBusyId] = useState<string | null>(null);
   const [showAllPending, setShowAllPending] = useState(false);
-  const [flashesByCard, setFlashesByCard] = useState<Record<string, Array<{ flash: string; rule: string; derivation: string; similarityRisk: boolean; tooLong?: boolean }>>>({});
+  const [flashesByCard, setFlashesByCard] = useState<Record<string, Array<{ flash: string; rule: string; engine?: string; cost?: string; derivation: string; similarityRisk: boolean; tooLong?: boolean }>>>({});
   const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -192,7 +192,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
   const generateFlash = async (cardId: string) => {
     setFlashBusyId(cardId);
     try {
-      const res = await api<{ flashes: Array<{ flash: string; rule: string; derivation: string; similarityRisk: boolean; tooLong?: boolean }> }>(
+      const res = await api<{ flashes: Array<{ flash: string; rule: string; engine?: string; cost?: string; derivation: string; similarityRisk: boolean; tooLong?: boolean }> }>(
         `/api/materials/gaps/${encodeURIComponent(cardId)}/flash`,
         { method: "POST", body: JSON.stringify({ genres: localGenres }) },
       );
@@ -205,9 +205,11 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
     }
   };
 
-  const copyFlash = async (f: { flash: string; rule: string; derivation: string }) => {
+  const copyFlash = async (f: { flash: string; rule: string; engine?: string; cost?: string; derivation: string }) => {
     try {
-      await navigator.clipboard.writeText(`${f.flash}${f.rule ? `\n规则：${f.rule}` : ""}${f.derivation ? `\n推导：${f.derivation}` : ""}`);
+      await navigator.clipboard.writeText(
+        `${f.flash}${f.rule ? `\n规则：${f.rule}` : ""}${f.engine ? `\n持续引擎：${f.engine}` : ""}${f.cost ? `\n代价曲线：${f.cost}` : ""}${f.derivation ? `\n推导：${f.derivation}` : ""}`,
+      );
       onNotify("闪念已复制，可粘贴到盲盒口味框或你的笔记里");
     } catch {
       onNotify("复制失败（浏览器权限限制），请手动选中复制", "error");
@@ -435,6 +437,8 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, au
                             <button className="btn btn-sm" style={{ flexShrink: 0 }} onClick={() => void copyFlash(f)}>复制采用</button>
                           </div>
                           {f.rule ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 4 }}><strong>规则：</strong>{f.rule}</div> : null}
+                          {f.engine ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 2 }}><strong>持续引擎：</strong>{f.engine}</div> : null}
+                          {f.cost ? <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 2 }}><strong>代价曲线：</strong>{f.cost}</div> : null}
                           {f.derivation ? <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 2 }}>推导：{f.derivation}</div> : null}
                           {f.tooLong ? (
                             <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 2 }}>闪念偏长（超过34字，多半写成了说明书）</div>

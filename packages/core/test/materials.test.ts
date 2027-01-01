@@ -639,3 +639,39 @@ describe("materials: flash-first prompt calibration", () => {
     expect(out[1]!.tooLong).toBe(true);
   });
 });
+
+describe("materials: gap flashes must carry a sustainability engine", () => {
+  const card = {
+    id: "gap-engine",
+    label: "休息就没钱",
+    desire: "每天三百元以上，月入六七千，攒钱换低楼层房子",
+    resistance: "休息就没钱，涨粉远低于预期",
+    strength: 1,
+    sourceIds: ["x"],
+    evidence: [{ quote: "休息就没钱", url: "https://x.com/a", date: NOW, itemId: "x" }],
+  };
+
+  it("prompt requires engine + cost curve and gap-anchored derivation", () => {
+    const { system } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
+    expect(system).toContain("持续引擎");
+    expect(system).toContain("代价曲线");
+    expect(system).toContain('"engine"');
+    expect(system).toContain("点名缺口卡渴望/阻力里的核心短语");
+  });
+
+  it("sanitize parses engine/cost under Chinese keys", () => {
+    const out = sanitizeGapFlashes([
+      {
+        "闪念": "每采一味灵草，丹田就涨一枚灵石",
+        "规则": "采药→灵石到账→停药即断供",
+        "持续引擎": "坊市灵草被宗门圈占，采药人涌入抬价",
+        "代价曲线": "第一次免费，第十次要以血肉折价",
+        "推导": "渴望攒钱换低楼层房子→即时到账；阻力休息就没钱→停药断供",
+      },
+    ], card);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.engine).toContain("圈占");
+    expect(out[0]!.cost).toContain("第十次");
+    expect(out[0]!.derivation).toContain("休息就没钱");
+  });
+});
