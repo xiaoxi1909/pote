@@ -821,6 +821,9 @@ describe("materials: flashes must start from a genre scarcity node (node-first, 
   it("prompt injects genre scarcity seeds as hints and requires node-first derivation", () => {
     const { system } = buildGapFlashPrompt(card, ["玄幻脑洞"]);
     expect(system).toContain("先定节点");
+    expect(system).toContain("到账半不限于变强");
+    expect(system).toContain("先找撬点");
+    expect(system).toContain("撬点：测灵碑判定那一瞬");
     expect(system).toContain("不是清单上限");
     expect(system).toContain("寿元由境界定死");
     expect(system).toContain("禁止选职级/榜单/名额/席位这类正常流动台阶当节点");
@@ -831,7 +834,7 @@ describe("materials: flashes must start from a genre scarcity node (node-first, 
     const out = sanitizeGapFlashes([
       {
         flash: "沉睡一年，寿命涨一年",
-        "改写节点": "寿元由境界定死——天道垄断，凡人八十岁锁死",
+        "改写节点": "寿元由境界定死——天道垄断，凡人八十岁锁死｜撬点：沉睡充能的规则缝隙",
         rule: "沉睡→寿命与属性到账",
         exit: "攒满百年解锁新行为，改做行走取代沉睡",
         reskin: "阶段二改做行走，麻烦从生存换到势力；阶段三改做收徒，麻烦再换到规则解释权",
@@ -886,7 +889,7 @@ describe("materials: xuanhuan flashes must pick a sub-genre base pack (v1)", () 
     const out = sanitizeGapFlashes([
       {
         flash: "沉睡一年，寿命涨一年",
-        node: "宗门修仙·寿元由境界定死——天道垄断，凡人八十岁锁死",
+        node: "宗门修仙·寿元由境界定死——天道垄断，凡人八十岁锁死｜撬点：沉睡充能的规则缝隙",
         rule: "r", exit: "e", reskin: "阶段二改做行走，麻烦换到势力",
         mechanism: "长生系统绑定其灵魂，只有宿主能沉睡增寿",
         derivation: "d",
@@ -931,15 +934,15 @@ describe("materials: no object-dispenser flashes; kind plan + half-rule limit re
     expect(out.every((f) => f.dispenserRisk)).toBe(true);
     expect(out.every((f) => f.limitRisk)).toBe(true);
     expect(out.every((f) => f.kindRisk)).toBe(true);
-    // 节点词表补强后：三条的节点都是真锁，不应再被误标节点存疑
-    expect(out.every((f) => !f.nodeRisk)).toBe(true);
+    // 三条的节点本身是真锁，但都没写撬点（砚不出垄断环节/铁律边界），按新门判存疑
+    expect(out.every((f) => f.nodeRisk)).toBe(true);
   });
 
   it("a productive-labor flash with kind + limit passes all three new gates", () => {
     const out = sanitizeGapFlashes([
       {
         flash: "他在灵田里亲手种满一垄，灵谷夜里多结三成穗",
-        node: "家族修仙·族产灵田——族库嫡庶分配——旁支想分一杯羹无门",
+        node: "家族修仙·族产灵田——族库嫡庶分配——旁支想分一杯羹无门｜撬点：灵田地脉认契的经手环节",
         kind: "原生汇率重估型",
         rule: "春耕亲手播种收割，灵田按血脉回潮多结三成",
         limit: "只能亲手种自家田收割，雇工代种则回潮不认、增产作废",
