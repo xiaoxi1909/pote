@@ -68,14 +68,30 @@ function findUpload(hint) {
     HERE,
     home ? join(home, "Downloads") : null,
     home ? join(home, "Desktop") : null,
+    home ? join(home, "Documents") : null,
   ].filter(Boolean);
   void envHit;
-  for (const dir of dirs) {
+  const scan = (dir) => {
     try {
-      if (!existsSync(dir)) continue;
+      if (!existsSync(dir)) return null;
       const hit = readdirSync(dir).find((f) => f.includes(hint) && f.endsWith(".txt"));
       if (hit) return join(dir, hit);
-    } catch { /* 目录不可读则跳过 */ }
+    } catch { /* 不可读跳过 */ }
+    return null;
+  };
+  for (const dir of dirs) {
+    const direct = scan(dir);
+    if (direct) return direct;
+  }
+  // 兜底：Downloads / Documents 的下一级子目录（如微信下载子文件夹）再找一层
+  for (const dir of dirs.slice(4)) {
+    try {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const nested = scan(join(dir, entry.name));
+        if (nested) return nested;
+      }
+    } catch { /* 不可读跳过 */ }
   }
   return null;
 }
@@ -452,6 +468,16 @@ async function main() {
   if (args.selftest) { selftest(); return; }
   const bookPath = args.book ?? findUpload("全本");
   const commentsPath = args.comments ?? findUpload("段评");
+  for (const [label, pth] of [["全本", bookPath], ["段评", commentsPath]]) {
+    if (pth && !existsSync(pth)) {
+      console.error(`文件不存在[${label}]: ${pth}`);
+      console.error("注意真实文件名通常带数字 ID（如 _7685330498985413657_段评.txt），手打路径容易漏。用这条 PowerShell 找到真实路径：");
+      console.error(`  Get-ChildItem -Path ${label === "全本" ? '"C:\\Users\\你的用户名"' : '"C:\\Users\\你的用户名"'} -Recurse -Filter "*${label}*.txt" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName`);
+      const alt = findUpload(label);
+      if (alt) console.error(`脚本自动找到一个候选: ${alt}（去掉 --book/--comments 参数直接运行即可，或把路径换成它）`);
+      process.exit(2);
+    }
+  }
   if (!bookPath || !commentsPath) {
     console.error("找不到全本/段评文件。手动指定（PowerShell 示例）：");
     console.error('  node experiments/inspiration-discovery/run.mjs --book "C:\\路径\\全本.txt" --comments "C:\\路径\\段评.txt"');
