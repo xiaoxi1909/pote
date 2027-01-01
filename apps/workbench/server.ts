@@ -27,6 +27,7 @@ import {
   isMaterialStatus,
   ModelOutputError,
   buildMaterialBlock,
+  buildAutoMaterialQueries,
   buildGapBlock,
   buildGapCards,
   deepReadMaterial,
@@ -386,6 +387,40 @@ async function handleApi(
       sendJson(res, 200, result);
     } catch (err) {
       sendJson(res, 502, { error: err instanceof Error ? err.message : "素材检索失败" });
+    }
+    return true;
+  }
+
+  // 自动检索：按页面当前赛道+口味生成检索词，批量搜入待审（用户无需手打关键词）。
+  if (method === "POST" && pathname === "/api/materials/auto-search") {
+    const body = await readJsonBody<{
+      genres?: string[];
+      moodHint?: string;
+      emotionKeys?: string[];
+      brainholeModes?: string[];
+      countPerQuery?: number;
+    }>(req);
+    const adapter = materialAdapterFromEnv(process.env, undefined, readSavedSearchKey(store));
+    if (!adapter) {
+      sendJson(res, 400, { error: "未配置素材检索：请在设置页填写「素材检索 Key」，或设置环境变量 DEEPSEEK_SEARCH_KEY" });
+      return true;
+    }
+    const queries = buildAutoMaterialQueries(body);
+    const library = new MaterialLibrary(store);
+    const perQuery: Array<{ query: string; added: number; skipped: number; rejected: number }> = [];
+    let skipped = 0;
+    let rejected = 0;
+    try {
+      for (const q of queries) {
+        const r = await searchAndStore(adapter, library, q, body.countPerQuery ?? 5);
+        perQuery.push({ query: q, added: r.added.length, skipped: r.skipped, rejected: r.rejected });
+        skipped += r.skipped;
+        rejected += r.rejected;
+      }
+      const addedCount = perQuery.reduce((n, x) => n + x.added, 0);
+      sendJson(res, 200, { queries, perQuery, addedCount, skipped, rejected });
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "自动检索失败" });
     }
     return true;
   }

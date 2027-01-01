@@ -726,3 +726,54 @@ export function buildGapBlock(cards: MaterialGapCard[], max = 4): string {
     ...lines,
   ].join("\n");
 }
+
+// ================= 自动检索：按当前上下文生成检索词 =================
+// 用户不该手打检索词：从页面上已选的赛道、口味文本、情绪偏好里派生查询，
+// 一键批量搜入待审。确定性规则（无模型时也可跑）；口味短语最贴近作者此刻想要的画面，排最前。
+
+export interface AutoMaterialContext {
+  genres?: string[];
+  moodHint?: string;
+  emotionKeys?: string[];
+  brainholeModes?: string[];
+}
+
+const GENRE_QUERY_CORES: Record<string, string> = {
+  玄幻脑洞: "修仙练武",
+  仙侠修真: "修仙宗门",
+  都市脑洞: "都市打工",
+  都市高武: "都市武道",
+  悬疑灵异: "民俗悬疑",
+  科幻末世: "末世生存",
+  历史架空: "历史朝代",
+  轻喜剧日常: "日常打工",
+};
+
+/** 按上下文生成检索词（最多 4 条，去重）：口味短语 > 赛道模板 > 通用兜底。 */
+export function buildAutoMaterialQueries(ctx: AutoMaterialContext): string[] {
+  const out: string[] = [];
+  const push = (q: string) => {
+    const clean = q.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (clean && !out.includes(clean)) out.push(clean);
+  };
+  // 1) 口味文本里的短语（作者此刻想要的画面感）最优先
+  const moodSegments = (ctx.moodHint ?? "")
+    .split(/[，。；、\n]/)
+    .map((x) => x.trim())
+    .filter((x) => x.length >= 2 && x.length <= 40)
+    .slice(0, 2);
+  for (const seg of moodSegments) push(seg);
+  // 2) 情绪偏好的第一个方向词
+  const emotion = (ctx.emotionKeys ?? []).map((x) => x.trim()).filter(Boolean)[0];
+  if (emotion && moodSegments.length === 0) push(`${emotion} 经历`);
+  // 3) 赛道模板：资源门槛线 + 资格制度线（都是"别人的经历"最容易长出结构的地方）
+  const genres = (ctx.genres ?? []).filter(Boolean);
+  const cores = genres.map((g) => GENRE_QUERY_CORES[g] ?? g);
+  if (cores[0]) push(`${cores[0]} 普通人 资源 门槛 经历`);
+  if (cores[0]) push(`${cores[0]} 资格 认证 名额 规则`);
+  if (cores[1]) push(`${cores[1]} 普通人 处境 经历`);
+  // 4) 兜底（任何上下文下都有事可搜）
+  push("普通人 挣钱 压力 经历");
+  push("资格认证 门槛 普通人 经历");
+  return out.slice(0, 4);
+}

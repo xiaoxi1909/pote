@@ -32,11 +32,20 @@ interface Props {
   selectedIds: string[];
   onChange: (ids: string[]) => void;
   onNotify: (text: string, kind?: "info" | "error") => void;
+  /** 自动检索上下文：页面已选赛道/口味/情绪偏好，自动生成检索词，用户无需手打。 */
+  autoContext?: {
+    genres?: string[];
+    moodHint?: string;
+    emotionKeys?: string[];
+    brainholeModes?: string[];
+  };
 }
 
-export function MaterialPicker({ directMode, selectedIds, onChange, onNotify }: Props) {
+export function MaterialPicker({ directMode, selectedIds, onChange, onNotify, autoContext }: Props) {
   const [approved, setApproved] = useState<Material[]>([]);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [pending, setPending] = useState<Material[]>([]);
+  const [autoBusy, setAutoBusy] = useState(false);
+  const pendingCount = pending.length;
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [deepReadingId, setDeepReadingId] = useState<string | null>(null);
@@ -49,7 +58,7 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify }: 
         api<{ items: Material[] }>("/api/materials?status=pending"),
       ]);
       setApproved(a.items);
-      setPendingCount(p.items.length);
+      setPending(p.items);
       // 去掉已经不再通过的旧勾选
       const valid = new Set(a.items.map((x) => x.id));
       const kept = selectedIds.filter((id) => valid.has(id));
@@ -79,6 +88,44 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify }: 
       onNotify(err instanceof Error ? err.message : "检索失败", "error");
     } finally {
       setBusy(false);
+    }
+  };
+
+  // 自动检索：按当前赛道+口味生成检索词并批量搜入待审，不用手打关键词。
+  const autoSearch = async () => {
+    setAutoBusy(true);
+    try {
+      const res = await api<{ addedCount: number; skipped: number; rejected: number; queries: string[] }>(
+        "/api/materials/auto-search",
+        {
+          method: "POST",
+          body: JSON.stringify({ ...(autoContext ?? {}), countPerQuery: 5 }),
+        },
+      );
+      onNotify(
+        res.addedCount > 0
+          ? `自动检索完成：新增 ${res.addedCount} 条待审（${res.queries.length} 个检索词），在下方点「通过」即可使用`
+          : `自动检索完成：没有新的素材（重复 ${res.skipped}，丢弃 ${res.rejected}），换换口味或赛道再试`,
+      );
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "自动检索失败", "error");
+    } finally {
+      setAutoBusy(false);
+    }
+  };
+
+  // 原地审核：待审素材在素材区直接通过/拒绝，不用跑去设置页。
+  const review = async (m: Material, status: "approved" | "rejected") => {
+    try {
+      await api(`/api/materials/${encodeURIComponent(m.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      onNotify(status === "approved" ? `「${m.title}」已通过，勾选后可随盲盒使用` : `「${m.title}」已拒绝`);
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "审核失败", "error");
     }
   };
 
@@ -127,24 +174,50 @@ export function MaterialPicker({ directMode, selectedIds, onChange, onNotify }: 
       ) : (
         open && (
           <>
-            <div className="control-row" style={{ gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
-              <input
-                className="input"
-                placeholder="检索词，如：淬火 原理 科普"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void search();
-                }}
-                style={{ flex: 1, minWidth: 220 }}
-              />
-              <button className="btn btn-sm btn-primary" disabled={busy || !query.trim()} onClick={() => void search()}>
-                {busy ? "检索中…" : "检索素材"}
+            <div style={{ marginBottom: 8 }}>
+              <button className="btn btn-sm btn-primary" disabled={autoBusy} onClick={() => void autoSearch()}>
+                {autoBusy ? "自动检索中…" : "自动找素材（按当前赛道＋口味，不用填词）"}
               </button>
+              <span style={{ fontSize: 12, color: "var(--ink-faint)", marginLeft: 8 }}>
+                检索词由上方已选赛道与口味自动生成
+              </span>
             </div>
+            <details style={{ marginBottom: 8 }}>
+              <summary style={{ fontSize: 12, cursor: "pointer", color: "var(--ink-faint)" }}>手动指定检索词（高级，可选）</summary>
+              <div className="control-row" style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+                <input
+                  className="input"
+                  placeholder="检索词，如：淬火 原理 科普"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void search();
+                  }}
+                  style={{ flex: 1, minWidth: 220 }}
+                />
+                <button className="btn btn-sm" disabled={busy || !query.trim()} onClick={() => void search()}>
+                  {busy ? "检索中…" : "检索素材"}
+                </button>
+              </div>
+            </details>
+            {pending.length > 0 ? (
+              <div style={{ display: "grid", gap: 4, marginBottom: 8 }}>
+                <div style={{ fontSize: 12, color: "var(--ink-faint)" }}>待审 {pending.length} 条 — 点「通过」即可在这里勾选使用：</div>
+                {pending.map((m) => (
+                  <div key={m.id} style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12.5 }}>
+                    <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <strong>{m.title}</strong>
+                      <span style={{ color: "var(--ink-faint)" }}> [{m.sourceType}] {m.snippet || ""}</span>
+                    </span>
+                    <button className="btn btn-sm btn-primary" onClick={() => void review(m, "approved")}>通过</button>
+                    <button className="btn btn-sm" onClick={() => void review(m, "rejected")}>拒绝</button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {approved.length === 0 ? (
               <p style={{ fontSize: 12.5, color: "var(--ink-soft)", margin: 0 }}>
-                还没有已通过的素材。检索后到「设置 → 素材审核」里通过，才会出现在这里。
+                还没有已通过的素材。点「自动找素材」搜完后，在上方待审区点「通过」就能在这里勾选使用（不用去设置页）。
               </p>
             ) : (
               <div style={{ display: "grid", gap: 6 }}>

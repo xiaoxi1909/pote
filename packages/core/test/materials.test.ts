@@ -6,6 +6,7 @@ import {
   LibraryStore,
   MaterialLibrary,
   buildMaterialBlock,
+  buildAutoMaterialQueries,
   buildGapBlock,
   buildGapCards,
   deepReadMaterial,
@@ -431,5 +432,31 @@ describe("materials: gap cards from deep-read structures", () => {
     expect(gapBlock).toContain("大众缺口卡");
     expect(gapBlock).toContain("渴望：想转正");
     expect(gapBlock).toContain("https://x.com/a");
+  });
+});
+
+describe("materials: auto queries from page context", () => {
+  it("prioritizes mood phrases, then genre templates, dedupes and caps at 4", () => {
+    const qs = buildAutoMaterialQueries({
+      genres: ["玄幻脑洞"],
+      moodHint: "表面稳如老狗，暗地里把大人物的算计抖到骨头里；一直被压着的小人物终于翻身护短",
+    });
+    expect(qs.length).toBeLessThanOrEqual(4);
+    expect(qs[0]).toContain("稳如老狗");
+    expect(qs.some((q) => q.includes("修仙练武"))).toBe(true);
+    expect(new Set(qs).size).toBe(qs.length);
+  });
+
+  it("falls back to genre templates and generics when no mood text", () => {
+    const qs = buildAutoMaterialQueries({ genres: ["都市脑洞", "科幻末世"], emotionKeys: ["憋屈翻盘"] });
+    expect(qs.some((q) => q.includes("都市打工"))).toBe(true);
+    expect(qs.some((q) => q.includes("末世"))).toBe(true);
+    expect(qs.length).toBeGreaterThan(0);
+  });
+
+  it("empty context still yields usable fallback queries", () => {
+    const qs = buildAutoMaterialQueries({});
+    expect(qs.length).toBeGreaterThan(0);
+    expect(qs.every((q) => q.length > 0 && q.length <= 60)).toBe(true);
   });
 });

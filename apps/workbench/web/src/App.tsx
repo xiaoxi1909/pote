@@ -1752,6 +1752,12 @@ export function App() {
               selectedIds={selectedMaterialIds}
               onChange={setSelectedMaterialIds}
               onNotify={(text, kind) => showToast(text, kind)}
+              autoContext={{
+                genres: selectedGenres.length > 0 ? selectedGenres : ["都市脑洞", "玄幻脑洞"],
+                moodHint,
+                emotionKeys: selectedEmotions,
+                brainholeModes: selectedBrainholeModes,
+              }}
             />
 
             <section className="seed-panel">
