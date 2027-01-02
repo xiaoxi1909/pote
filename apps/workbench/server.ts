@@ -59,10 +59,20 @@ import {
   type SparkAudit,
   type SparkCard,
   StateConflictError,
+  createFanqieService,
+  FANQIE_DATA_SPEC,
+  type FanqieService,
 } from "@novelos/core";
 
 const cfg = readRuntimeConfig();
 const store = new LibraryStore(cfg.libraryDir);
+// 番茄数据获取（榜单/详情/搜索 + 签名评论/目录）。仅在接口被调用时构造，
+// 构造本身只确保库目录存在、不发出网络请求。
+let fanqieService: FanqieService | null = null;
+function getFanqie(): FanqieService {
+  if (!fanqieService) fanqieService = createFanqieService(store.rootDir);
+  return fanqieService;
+}
 
 // Parse optional CLI flags: --host 0.0.0.0 --port 4387
 const args = process.argv.slice(2);
@@ -406,6 +416,131 @@ async function handleApi(
     }
     // 留空保存不覆盖原 Key。
     sendJson(res, 200, searchKeyStatus(process.env, store));
+    return true;
+  }
+
+  // ---- 番茄数据获取接口（快照落盘到 <libraryDir>/fanqie/）----
+  if (method === "GET" && pathname === "/api/fanqie/spec") {
+    sendJson(res, 200, { fields: FANQIE_DATA_SPEC });
+    return true;
+  }
+  if (method === "GET" && pathname === "/api/fanqie/boards") {
+    try {
+      const boards = await getFanqie().boards();
+      sendJson(res, 200, { boards });
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "番茄榜单获取失败" });
+    }
+    return true;
+  }
+  if (method === "GET" && pathname === "/api/fanqie/recommend") {
+    const u = new URL(req.url ?? "", "http://localhost");
+    const limit = Math.min(100, Math.max(1, Number(u.searchParams.get("limit") ?? 20) || 20));
+    const offset = Math.max(0, Number(u.searchParams.get("offset") ?? 0) || 0);
+    try {
+      sendJson(res, 200, await getFanqie().recommend(limit, offset));
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "推荐榜获取失败" });
+    }
+    return true;
+  }
+  if (method === "GET" && pathname === "/api/fanqie/top-books") {
+    const u = new URL(req.url ?? "", "http://localhost");
+    const limit = Math.min(100, Math.max(1, Number(u.searchParams.get("limit") ?? 20) || 20));
+    const offset = Math.max(0, Number(u.searchParams.get("offset") ?? 0) || 0);
+    try {
+      sendJson(res, 200, await getFanqie().topBooks(limit, offset));
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "热门榜获取失败" });
+    }
+    return true;
+  }
+  if (method === "GET" && pathname === "/api/fanqie/publications") {
+    const u = new URL(req.url ?? "", "http://localhost");
+    const pageIndex = Math.max(0, Number(u.searchParams.get("pageIndex") ?? 0) || 0);
+    const pageCount = Math.min(100, Math.max(1, Number(u.searchParams.get("pageCount") ?? 20) || 20));
+    try {
+      sendJson(res, 200, await getFanqie().publications(pageIndex, pageCount));
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "出版书单获取失败" });
+    }
+    return true;
+  }
+  if (method === "GET" && pathname === "/api/fanqie/search") {
+    const u = new URL(req.url ?? "", "http://localhost");
+    const q = u.searchParams.get("q") ?? "";
+    if (!q.trim()) {
+      sendJson(res, 400, { error: "缺少查询参数 q" });
+      return true;
+    }
+    const offset = Math.max(0, Number(u.searchParams.get("offset") ?? 0) || 0);
+    const count = Math.min(100, Math.max(1, Number(u.searchParams.get("count") ?? 20) || 20));
+    try {
+      sendJson(res, 200, await getFanqie().search(q, offset, count));
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "番茄搜索失败" });
+    }
+    return true;
+  }
+  if (method === "GET" && pathname.startsWith("/api/fanqie/book/") && pathname.endsWith("/detail")) {
+    const bookId = decodeURIComponent(pathname.slice("/api/fanqie/book/".length, -"/detail".length));
+    try {
+      sendJson(res, 200, await getFanqie().bookDetail(bookId));
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "书籍详情获取失败" });
+    }
+    return true;
+  }
+  if (method === "GET" && pathname.startsWith("/api/fanqie/book/") && pathname.endsWith("/directory")) {
+    const bookId = decodeURIComponent(pathname.slice("/api/fanqie/book/".length, -"/directory".length));
+    try {
+      sendJson(res, 200, await getFanqie().directory(bookId));
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "章节目录获取失败" });
+    }
+    return true;
+  }
+  if (method === "GET" && pathname.startsWith("/api/fanqie/book/") && pathname.endsWith("/comments")) {
+    const bookId = decodeURIComponent(pathname.slice("/api/fanqie/book/".length, -"/comments".length));
+    const u = new URL(req.url ?? "", "http://localhost");
+    try {
+      sendJson(res, 200, await getFanqie().bookComments(bookId, {
+        cursor: u.searchParams.get("cursor") ?? undefined,
+        sort: u.searchParams.get("sort") ?? undefined,
+      }));
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "书评获取失败" });
+    }
+    return true;
+  }
+  if (method === "GET" && pathname.startsWith("/api/fanqie/book/") && pathname.endsWith("/chapter-comments")) {
+    const bookId = decodeURIComponent(pathname.slice("/api/fanqie/book/".length, -"/chapter-comments".length));
+    const u = new URL(req.url ?? "", "http://localhost");
+    const itemId = u.searchParams.get("itemId") ?? "";
+    const cursor = u.searchParams.get("cursor") ?? undefined;
+    const sort = u.searchParams.get("sort") ?? undefined;
+    const paraIndexRaw = u.searchParams.get("paraIndex");
+    try {
+      if (paraIndexRaw !== null && paraIndexRaw !== "") {
+        const paraIndex = Number(paraIndexRaw);
+        sendJson(res, 200, await getFanqie().paragraphComments(bookId, itemId, paraIndex, { cursor, sort }));
+      } else {
+        sendJson(res, 200, await getFanqie().chapterComments(bookId, itemId, { cursor, sort }));
+      }
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "章节评论获取失败" });
+    }
+    return true;
+  }
+  if (method === "GET" && pathname.startsWith("/api/fanqie/book/") && pathname.endsWith("/paragraph-counts")) {
+    const bookId = decodeURIComponent(pathname.slice("/api/fanqie/book/".length, -"/paragraph-counts".length));
+    const u = new URL(req.url ?? "", "http://localhost");
+    const itemId = u.searchParams.get("itemId") ?? "";
+    try {
+      sendJson(res, 200, await getFanqie().chapterCommentSummary(bookId, itemId));
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "段评计数获取失败" });
+    }
     return true;
   }
 

@@ -1,4 +1,53 @@
 export { InputError, ModelOutputError } from "./errors.js";
+// Fanqie (番茄小说) data acquisition: web boards/detail/search + signed app
+// comments/directory. See fanqie.ts for the field spec.
+export {
+  FANQIE_DATA_SPEC,
+  FANQIE_WEB_BASE,
+  FANQIE_SEARCH_BASE,
+  decodeFanqiePUA,
+  extractFanqieFontId,
+  hasFanqiePUA,
+  parseFanqieRankBoards,
+  parseFanqieBookListEnvelope,
+  parseFanqieBookDetailHtml,
+  parseFanqieSearchEnvelope,
+  parseFanqieCommentsData,
+  parseFanqieChapterCommentSummary,
+  parseReadCount,
+  FanqieWebClient,
+  FanqieAppClient,
+  FanqieSnapshotStore,
+  createFanqieService,
+  createFanqieStore,
+} from "./fanqie.js";
+export type {
+  FanqieBook,
+  FanqieBookDetail,
+  FanqieBoard,
+  FanqieBookSnapshot,
+  FanqieChapterMeta,
+  FanqieComment,
+  FanqieCommentPage,
+  FanqieChapterCommentSummary,
+  FanqieDataFieldSpec,
+  FanqieService,
+  FanqieStore,
+  FanqieFetcher,
+  FanqieFetchResponse,
+} from "./fanqie.js";
+export {
+  fanqieSm3,
+  fanqieXGorgon,
+  fanqieHelios,
+  fanqieXmxor,
+  fanqieKeyHash,
+  fanqieAssembleMedusa,
+  signFanqieGET,
+  signFanqiePOST,
+} from "./fanqieSign.js";
+export type { FanqieEntropy, FanqieSignedRequest } from "./fanqieSign.js";
+
 export { stripInternalLabels } from "./wildsparks.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
