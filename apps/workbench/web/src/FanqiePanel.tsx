@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./types";
 
 interface FqBook {
@@ -15,6 +15,8 @@ interface FqBook {
   readCount: number | null;
   shelfCount: string;
   genre: string;
+  tags: string[];
+  categoryV2?: string;
   heat: string;
   heatValue: number | null;
   chapterCount: number;
@@ -117,6 +119,10 @@ export function FanqiePanel() {
   const [searchQ, setSearchQ] = useState("");
   const [itemId, setItemId] = useState("");
   const [paraIndex, setParaIndex] = useState("0");
+  const [appSummary, setAppSummary] = useState<FqBook | null>(null);
+  const [packSummaries, setPackSummaries] = useState<FqSummary[]>([]);
+  const [enrichInfo, setEnrichInfo] = useState<{ boardId: string; done: number; total: number } | null>(null);
+  const cancelRef = useRef(false);
 
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label);
@@ -206,6 +212,8 @@ export function FanqiePanel() {
       const d = await api<FqDetail>("/api/fanqie/book/" + encodeURIComponent(bookId) + "/detail");
       setDetail(d);
       setDirChapters([]);
+      setAppSummary(null);
+      setPackSummaries([]);
       setComments(null);
       setSummary(null);
       if (d.chapters?.[0]?.itemId) setItemId(d.chapters[0].itemId);
@@ -214,8 +222,9 @@ export function FanqiePanel() {
   const loadDirectory = () => {
     if (!detail) return;
     run("directory", async () => {
-      const r = await api<{ chapters: FqChapter[] }>("/api/fanqie/book/" + encodeURIComponent(detail.bookId) + "/directory");
+      const r = await api<{ chapters: FqChapter[]; summary: FqBook | null }>("/api/fanqie/book/" + encodeURIComponent(detail.bookId) + "/directory");
       setDirChapters(r.chapters ?? []);
+      setAppSummary(r.summary ?? null);
       if (r.chapters?.[0]?.itemId) setItemId(r.chapters[0].itemId);
       await loadSnapshotsQuiet();
     });
@@ -254,6 +263,84 @@ export function FanqiePanel() {
       await loadSnapshotsQuiet();
     });
   };
+
+  const loadDeepPack = async () => {
+    if (!detail) return;
+    await run("deep-pack", async () => {
+      const dir = await api<{ chapters: FqChapter[]; summary: FqBook | null }>("/api/fanqie/book/" + encodeURIComponent(detail.bookId) + "/directory");
+      setDirChapters(dir.chapters ?? []);
+      setAppSummary(dir.summary ?? null);
+      if (dir.chapters?.[0]?.itemId) setItemId(dir.chapters[0].itemId);
+      const bc = await api<FqCommentPage>("/api/fanqie/book/" + encodeURIComponent(detail.bookId) + "/comments?sort=hot");
+      setComments(bc);
+      const fromDir = (dir.chapters ?? []).slice(0, 3).map((c) => c.itemId).filter(Boolean);
+      const targets = fromDir.length ? fromDir : (detail.chapters ?? []).slice(0, 3).map((c) => c.itemId);
+      const packs: FqSummary[] = [];
+      for (const iid of targets) {
+        try {
+          packs.push(await api<FqSummary>("/api/fanqie/book/" + encodeURIComponent(detail.bookId) + "/paragraph-counts?itemId=" + encodeURIComponent(iid)));
+        } catch {
+          /* per-chapter failures are non-fatal */
+        }
+      }
+      setPackSummaries(packs);
+      await loadSnapshotsQuiet();
+    });
+  };
+
+  const enrichBoard = async (board: FqBoard) => {
+    cancelRef.current = false;
+    setEnrichInfo({ boardId: board.id, done: 0, total: board.items.length });
+    setError("");
+    let done = 0;
+    try {
+      for (const it of board.items) {
+        if (cancelRef.current) break;
+        try {
+          const d = await api<FqDetail>("/api/fanqie/book/" + encodeURIComponent(it.bookId) + "/detail");
+          setBoards((prev) =>
+            prev.map((bd) =>
+              bd.id !== board.id
+                ? bd
+                : {
+                    ...bd,
+                    items: bd.items.map((x) =>
+                      x.bookId !== d.bookId
+                        ? x
+                        : {
+                            ...x,
+                            score: d.score || x.score,
+                            wordCount: d.wordCount || x.wordCount,
+                            readCount: d.readCount ?? x.readCount,
+                            readCountRaw: d.readCountRaw || x.readCountRaw,
+                            chapterCount: d.chapterCount || x.chapterCount,
+                            heat: d.heat || x.heat,
+                            heatValue: d.heatValue ?? x.heatValue,
+                            tags: d.tags?.length ? d.tags : x.tags,
+                            abstract: d.abstract || x.abstract,
+                            categoryV2: d.categoryV2 || x.categoryV2,
+                          },
+                    ),
+                  },
+            ),
+          );
+        } catch {
+          /* skip this book, keep enriching the rest */
+        }
+        done++;
+        setEnrichInfo({ boardId: board.id, done, total: board.items.length });
+      }
+    } finally {
+      setEnrichInfo(null);
+      void loadSnapshotsQuiet();
+    }
+  };
+
+  const shownChapters = dirChapters.length > 0 ? dirChapters : detail?.chapters ?? [];
+  const shownChaptersLabel = dirChapters.length > 0 ? "App 目录" : "详情页章节表（SSR）";
+  const detailTagChips = detail
+    ? [...new Set([detail.category, ...(detail.categoryV2 ? detail.categoryV2.split("/") : []), ...(detail.tags ?? [])])].filter(Boolean)
+    : [];
 
   const topParas = summary
     ? Object.entries(summary.counts).sort((a, b) => b[1] - a[1]).slice(0, 10)
@@ -304,9 +391,21 @@ export function FanqiePanel() {
         <section key={board.id} className="panel">
           <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
             <strong>{board.name}</strong>
-            <span className="muted-note">
-              来源 {board.source} · {board.items.length} 本
-              {board.fontUnmapped ? " · ⚠ 有书名未解码（字体映射外，原文保留）" : ""}
+            <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span className="muted-note">
+                来源 {board.source} · {board.items.length} 本
+                {board.fontUnmapped ? " · ⚠ 有书名未解码（字体映射外，原文保留）" : ""}
+              </span>
+              {enrichInfo?.boardId === board.id ? (
+                <>
+                  <span className="muted-note">补齐中 {enrichInfo.done}/{enrichInfo.total}…</span>
+                  <button className="btn btn-ghost btn-sm" onClick={() => { cancelRef.current = true; }}>停止</button>
+                </>
+              ) : (
+                <button className="btn btn-sm" disabled={!!busy} title="榜单接口本身没有评分/字数，逐本拉详情页补齐（每本都会落盘详情快照）" onClick={() => void enrichBoard(board)}>
+                  补齐评分/字数
+                </button>
+              )}
             </span>
           </div>
           {board.items.length === 0 ? (
@@ -330,6 +429,8 @@ export function FanqiePanel() {
                   </button>
                   <span className="muted-note" style={{ flex: 1 }}>{b.author}</span>
                   <span className="muted-note">{b.category}</span>
+                  {b.tags?.length ? <span className="muted-note">{b.tags.slice(0, 2).join("/")}</span> : null}
+                  {b.chapterCount ? <span className="muted-note">{fmtNum(b.chapterCount)}章</span> : null}
                   <span className="muted-note">评分 {b.score || "—"}</span>
                   {b.heat ? <span className="muted-note">热度 {b.heat}</span> : null}
                   <span className="muted-note">在读 {fmtNum(b.readCount ?? null)}</span>
@@ -355,9 +456,30 @@ export function FanqiePanel() {
             book_id={detail.bookId} · 最新章《{detail.lastChapterTitle || "—"}》 · 更新 {fmtTime(detail.lastPublishTime)}
             {detail.pageUrl ? <> · <a href={detail.pageUrl} target="_blank" rel="noreferrer">番茄原页</a></> : null}
           </p>
+          {detailTagChips.length > 0 && (
+            <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {detailTagChips.map((t) => (
+                <span key={t} className="badge">{t}</span>
+              ))}
+            </div>
+          )}
+          {appSummary && (
+            <div className="panel" style={{ marginTop: 10, padding: 10 }}>
+              <strong>App 目录 book_info（签名通道全字段）</strong>
+              <p className="muted-note" style={{ marginTop: 4 }}>
+                评分 {appSummary.score || "—"} · 在读 {fmtNum(appSummary.readCount ?? null)} · 书架 {appSummary.shelfCount || "—"} · {fmtNum(appSummary.wordCount)}字 · {appSummary.chapterCount}章
+                {appSummary.heat ? ` · 热度 ${appSummary.heat}` : ""}
+              </p>
+              {appSummary.tags.length > 0 && <p className="muted-note" style={{ marginTop: 2 }}>标签：{appSummary.tags.join(" / ")}</p>}
+              {appSummary.abstract && appSummary.abstract !== detail.abstract && <p style={{ marginTop: 4 }}>{appSummary.abstract}</p>}
+            </div>
+          )}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10, alignItems: "center" }}>
             <button className="btn btn-sm" disabled={!!busy} onClick={loadDirectory}>App 目录（签名）</button>
             <button className="btn btn-sm" disabled={!!busy} onClick={loadBookComments}>热门书评</button>
+            <button className="btn btn-primary btn-sm" disabled={!!busy} title="一次拉齐：App目录（含 book_info 全字段）+ 热门书评 + 前3章段评计数热力图，全部落盘" onClick={() => void loadDeepPack()}>
+              一键深读包
+            </button>
             <input className="input" style={{ width: 240 }} placeholder="item_id（章节ID）" value={itemId} onChange={(e) => setItemId(e.target.value)} />
             <button className="btn btn-sm" disabled={!!busy} onClick={loadSummary}>段评计数</button>
             <input className="input" style={{ width: 110 }} placeholder="段落序号 para" value={paraIndex} onChange={(e) => setParaIndex(e.target.value)} title="段落序号：正文段落从 0 起；10000=章题下评论" />
@@ -374,11 +496,25 @@ export function FanqiePanel() {
             </div>
           )}
 
-          {dirChapters.length > 0 && (
+          {packSummaries.length > 0 && (
             <div style={{ marginTop: 12 }}>
-              <strong>App 目录（前 200 章，共 {dirChapters.length} 章）</strong>
+              <strong>深读包 · 前几章段评热力</strong>
+              {packSummaries.map((ps) => {
+                const top = Object.entries(ps.counts).sort((a, b) => b[1] - a[1]).slice(0, 5);
+                return (
+                  <p key={ps.itemId} className="muted-note" style={{ marginTop: 4 }}>
+                    章 …{ps.itemId.slice(-6)}：共 {ps.totalCount} 条 · 章题 {ps.titleCount} · 最密段 {top.map(([k, v]) => `#${k}(${v})`).join(" ") || "—"}
+                  </p>
+                );
+              })}
+            </div>
+          )}
+
+          {shownChapters.length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <strong>{shownChaptersLabel}（前 200 章，共 {shownChapters.length} 章，点击填入 item_id）</strong>
               <div style={{ marginTop: 6, maxHeight: 320, overflowY: "auto" }}>
-                {dirChapters.slice(0, 200).map((c) => (
+                {shownChapters.slice(0, 200).map((c) => (
                   <div key={c.itemId} className="row-between" style={{ gap: 8, padding: "3px 0", borderBottom: "1px solid var(--border, #eee)" }}>
                     <span className="muted-note" style={{ minWidth: 44 }}>{c.order}</span>
                     <button
@@ -389,6 +525,7 @@ export function FanqiePanel() {
                     >
                       {c.title || "(无标题)"}
                     </button>
+                    {c.wordCount ? <span className="muted-note">{fmtNum(c.wordCount)}字</span> : null}
                     <span className="muted-note">{c.volumeName}</span>
                     <span className="muted-note">{c.needPay ? "付费" : "免费"}</span>
                   </div>

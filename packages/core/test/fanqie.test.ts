@@ -16,6 +16,7 @@ import {
   parseFanqieSearchEnvelope,
   parseReadCount,
   normalizeFanqieScore,
+  mapFanqieAppBookInfo,
 } from "../src/fanqie.js";
 import {
   fanqieAssembleMedusa,
@@ -324,6 +325,79 @@ describe("fanqie comment parsing", () => {
     expect(s.counts).toEqual({ "0": 12, "10000": 340 });
     expect(s.titleCount).toBe(340);
     expect(s.totalCount).toBe(352);
+  });
+});
+
+describe("fanqie categoryV2 stringified-JSON + app book_info (Go fixture shapes)", () => {
+  it("detail categoryV2 as JSON string with Name keys -> category + tags", () => {
+    const page = {
+      bookId: "7143038691944959011",
+      bookName: "十日终焉",
+      author: "杀虫队队员",
+      category: "",
+      categoryV2: JSON.stringify([
+        { ObjectId: 539, Dim: 10, Name: "悬疑脑洞", Gender: 2 },
+        { ObjectId: 540, Name: "无限流" },
+      ]),
+      creationStatus: "0",
+      wordNumber: "3201288",
+      lastChapterTitle: "终章",
+      chapterListWithVolume: [[{ itemId: "111", title: "第1章", needPay: false }]],
+    };
+    const html = "<html><body><script>window.__INITIAL_STATE__=" + JSON.stringify({ page }) + ";</script></body></html>";
+    const d = parseFanqieBookDetailHtml(html, "7143038691944959011");
+    expect(d.category).toBe("悬疑脑洞");
+    expect(d.categoryV2).toBe("悬疑脑洞/无限流");
+    expect(d.tags).toEqual(["无限流"]);
+    expect(d.wordCount).toBe(3201288);
+  });
+
+  it("app book_info maps to a full summary (score/words/read/shelf/tags)", () => {
+    const sum = mapFanqieAppBookInfo({
+      book_id: "7143038691944959011",
+      book_name: "十日终焉",
+      author: "杀虫队队员",
+      category: "悬疑脑洞",
+      pure_category_tags: "无限流,推理",
+      tags: "规则怪谈",
+      score: "9.9",
+      word_number: 3201288,
+      read_count: "1234567",
+      add_bookshelf_count: "999",
+      abstract: "简介文本",
+      creation_status: "0",
+      content_chapter_number: 1213,
+    }, "7143038691944959011");
+    expect(sum).not.toBeNull();
+    expect(sum!.score).toBe("9.9");
+    expect(sum!.wordCount).toBe(3201288);
+    expect(sum!.readCount).toBe(1234567);
+    expect(sum!.shelfCount).toBe("999");
+    expect(sum!.chapterCount).toBe(1213);
+    expect(sum!.tags).toContain("无限流");
+    expect(sum!.tags).toContain("规则怪谈");
+    expect(sum!.category).toBe("悬疑脑洞");
+  });
+
+  it("list row categoryV2 Name objects -> primary category + tags", () => {
+    const env = JSON.stringify({
+      code: 0,
+      data: {
+        book_list: [{
+          book_id: "7617740782291651646",
+          book_name: "骇夜",
+          author: "阿一不是阿二",
+          creation_status: 1,
+          rank_score: "9.5",
+          categoryV2: [{ Name: "悬疑脑洞" }, { Name: "无限流" }],
+        }],
+        has_more: false,
+      },
+    });
+    const b = parseFanqieBookListEnvelope(env, "top_books", "热门榜");
+    expect(b.items[0]!.category).toBe("悬疑脑洞");
+    expect(b.items[0]!.tags).toEqual(["无限流"]);
+    expect(b.items[0]!.score).toBe("9.5");
   });
 });
 

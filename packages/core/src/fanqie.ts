@@ -73,6 +73,7 @@ export interface FanqieBook {
   readCount: number | null;
   shelfCount: string;
   genre: string;
+  tags: string[];
   heat: string;
   heatValue: number | null;
   chapterCount: number;
@@ -336,9 +337,12 @@ function mapRawBook(r: Obj, fontId: string): FanqieBook {
   const authorD = dec(firstStr(r, "author"));
   const abstractD = dec(firstStr(r, "abstract", "desc"));
   let categoryD = dec(firstStr(r, "category", "book_type"));
-  if (!categoryD.text) {
-    const cv2 = categoryV2ToText(r["categoryV2"]);
-    if (cv2) categoryD = dec(cv2.split(/[/|]/)[0] ?? "");
+  const cv2Decoded = categoryV2Items(r["categoryV2"]).map((x) => dec(x));
+  const cv2Unmapped = cv2Decoded.some((x) => x.unmapped);
+  if (!categoryD.text && cv2Decoded[0]) categoryD = cv2Decoded[0];
+  let tags = cv2Decoded.slice(1).map((x) => x.text).filter(Boolean);
+  if (tags.length === 0) {
+    tags = extractFanqieTagList(r["tags"] ?? r["tag_list"] ?? r["pure_category_tags"]).map((x) => dec(x).text).filter(Boolean);
   }
   const readRaw = firstStr(r, "read_count", "readCount");
   const { score, heat, heatValue } = scoreAndHeat(r);
@@ -352,6 +356,7 @@ function mapRawBook(r: Obj, fontId: string): FanqieBook {
     coverUrl: firstStr(r, "thumb_url", "thumbUri", "cover_url").trim(),
     score,
     genre: firstStr(r, "genre"),
+    tags,
     heat,
     heatValue,
     wordCount: flexInt(r["word_number"] ?? r["wordNumber"]),
@@ -360,7 +365,7 @@ function mapRawBook(r: Obj, fontId: string): FanqieBook {
     shelfCount: firstStr(r, "add_bookshelf_count", "shelf_count"),
     chapterCount: flexInt(r["chapterTotal"] ?? r["chapter_count"]),
     pageUrl: firstStr(r, "page_url"),
-    fontUnmapped: titleD.unmapped || authorD.unmapped || abstractD.unmapped || categoryD.unmapped,
+    fontUnmapped: titleD.unmapped || authorD.unmapped || abstractD.unmapped || categoryD.unmapped || cv2Unmapped,
     raw: r,
   };
 }
@@ -412,30 +417,83 @@ export function parseFanqieBookListEnvelope(text: string, id: string, name: stri
   const hasMore = flexBool(data["has_more"]) || flexBool(env["has_more"]) || (total > 0 && items.length > 0 && total > items.length);
   return { id, name, source: "web-api", items, hasMore, nextOffset, fontUnmapped: items.some((b) => b.fontUnmapped) };
 }
-function categoryV2ToText(v: unknown): string {
-  if (typeof v === "string") return stripHtmlText(v);
+function categoryV2Items(v: unknown): string[] {
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (t.startsWith("[") || t.startsWith("{")) {
+      try {
+        return categoryV2Items(JSON.parse(t) as unknown);
+      } catch {
+        return [];
+      }
+    }
+    return t ? [stripHtmlText(t)] : [];
+  }
   if (Array.isArray(v)) {
-    return v
-      .map((x) => {
-        const o = asObj(x);
-        return o ? stripHtmlText(firstStr(o, "name", "category_name", "cat_name")) : stripHtmlText(flexStr(x));
-      })
-      .filter(Boolean)
-      .join("/");
+    const out: string[] = [];
+    for (const x of v) {
+      const o = asObj(x);
+      if (o) {
+        const n = firstStr(o, "name", "Name", "category_name", "cat_name", "categoryName");
+        if (n) out.push(stripHtmlText(n));
+      } else {
+        const s2 = stripHtmlText(flexStr(x));
+        if (s2) out.push(s2);
+      }
+    }
+    return out;
   }
   const o = asObj(v);
   if (o) {
-    const name = firstStr(o, "name", "category_name");
-    if (name) return stripHtmlText(name);
+    const n = firstStr(o, "name", "Name", "category_name");
+    if (n) return [stripHtmlText(n)];
   }
-  return "";
+  return [];
+}
+function categoryV2ToText(v: unknown): string {
+  return categoryV2Items(v).join("/");
+}
+export function extractFanqieTagList(v: unknown): string[] {
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (!t) return [];
+    if (t.startsWith("[") || t.startsWith("{")) {
+      try {
+        return extractFanqieTagList(JSON.parse(t) as unknown);
+      } catch {
+        /* fall through to splitting */
+      }
+    }
+    return t.split(/[,，、/|]/).map((x) => x.trim()).filter(Boolean);
+  }
+  if (Array.isArray(v)) {
+    const out: string[] = [];
+    for (const x of v) {
+      const o = asObj(x);
+      if (o) {
+        const n = firstStr(o, "name", "Name", "title", "tag_name");
+        if (n) out.push(stripHtmlText(n));
+      } else {
+        const s2 = stripHtmlText(flexStr(x));
+        if (s2) out.push(s2);
+      }
+    }
+    return out;
+  }
+  const o = asObj(v);
+  if (o) {
+    const n = firstStr(o, "name", "Name", "title");
+    if (n) return [stripHtmlText(n)];
+  }
+  return [];
 }
 export function parseFanqieBookDetailHtml(html: string, expectedBookId: string): FanqieBookDetail {
   const { fontId } = extractFanqieFontId(html);
   const state = extractInitialState(html);
   const p = asObj(state["page"]) ?? {};
   const dec = (s: string) => decodeFanqiePUA(stripHtmlText(s), fontId || undefined).text;
-  const catV2 = categoryV2ToText(p["categoryV2"]);
+  const catV2 = dec(categoryV2ToText(p["categoryV2"]));
+  const detailTags = catV2 ? catV2.split("/").slice(1).filter(Boolean) : [];
   let category = dec(firstStr(p, "category"));
   if (!category && catV2) category = catV2.split(/[/|]/)[0] ?? "";
   const chapters: FanqieChapterMeta[] = [];
@@ -474,6 +532,7 @@ export function parseFanqieBookDetailHtml(html: string, expectedBookId: string):
     coverUrl: firstStr(p, "thumbUri", "thumb_url", "cover_url").trim(),
     score: sh.score,
     genre: firstStr(p, "genre"),
+    tags: detailTags,
     heat: sh.heat,
     heatValue: sh.heatValue,
     wordCount: flexInt(p["wordNumber"] ?? p["word_number"]),
@@ -780,6 +839,45 @@ class FanqieEmptyResponseError extends Error {
   }
 }
 
+// Maps the App directory `book_info` object (appDirectoryBook in the Go
+// reference) — the richest single source: score, word_number, read counts,
+// shelf count, pure_category_tags/tags, vip/need_pay flags, abstract v2.
+export function mapFanqieAppBookInfo(bookInfo: Obj, fallbackBookId: string): FanqieBook | null {
+  const bookId = firstStr(bookInfo, "book_id", "bookId") || fallbackBookId;
+  if (!bookId) return null;
+  const { score, heat, heatValue } = scoreAndHeat(bookInfo);
+  const cv2 = categoryV2Items(bookInfo["category_v2"] ?? bookInfo["categoryV2"]);
+  const tagSet = new Set<string>([
+    ...extractFanqieTagList(bookInfo["tags"]),
+    ...extractFanqieTagList(bookInfo["pure_category_tags"]),
+    ...cv2.slice(1),
+  ]);
+  const readRaw = firstStr(bookInfo, "read_count", "readCntText", "read_cnt_text");
+  const abstract = firstStr(bookInfo, "book_abstract_v2", "abstract");
+  return {
+    bookId,
+    title: stripHtmlText(firstStr(bookInfo, "book_name", "bookName", "title", "original_book_name")),
+    author: stripHtmlText(firstStr(bookInfo, "author")),
+    abstract: stripHtmlText(abstract),
+    category: stripHtmlText(firstStr(bookInfo, "category")) || cv2[0] || "",
+    creationStatus: firstStr(bookInfo, "creation_status", "creationStatus"),
+    coverUrl: firstStr(bookInfo, "thumb_url", "expand_thumb_url", "thumbUri").trim(),
+    score,
+    genre: firstStr(bookInfo, "genre"),
+    tags: [...tagSet].filter(Boolean),
+    heat,
+    heatValue,
+    wordCount: flexInt(bookInfo["word_number"] ?? bookInfo["wordNumber"]),
+    readCountRaw: readRaw,
+    readCount: parseReadCount(firstStr(bookInfo, "read_count")) ?? parseReadCount(readRaw),
+    shelfCount: firstStr(bookInfo, "add_bookshelf_count"),
+    chapterCount: flexInt(bookInfo["content_chapter_number"]) || flexInt(bookInfo["serial_count"]),
+    pageUrl: firstStr(bookInfo, "url") || `https://fanqienovel.com/page/${bookId}`,
+    fontUnmapped: false,
+    raw: bookInfo,
+  };
+}
+
 export class FanqieAppClient {
   private readonly rootDir: string;
   private readonly fetcher: FanqieFetcher;
@@ -1039,7 +1137,7 @@ export class FanqieAppClient {
     if (!/^\d+$/.test(t)) throw new Error(`fanqie: invalid ${label} id ${id}`);
     return t;
   }
-  async directory(bookId: string): Promise<{ chapters: FanqieChapterMeta[]; bookInfo: Obj }> {
+  async directory(bookId: string): Promise<{ chapters: FanqieChapterMeta[]; bookInfo: Obj; summary: FanqieBook | null }> {
     const id = this.assertNumericId(bookId, "book");
     const data = asObj(await this.signedRequest("GET", "/reading/bookapi/directory/all_items/v", [
       ["book_id", id],
@@ -1063,7 +1161,8 @@ export class FanqieAppClient {
         firstPassTime: flexInt(o["first_pass_time"]),
       };
     }).filter((c) => c.itemId);
-    return { chapters, bookInfo: asObj(data["book_info"]) ?? {} };
+    const bookInfo = asObj(data["book_info"]) ?? {};
+    return { chapters, bookInfo, summary: mapFanqieAppBookInfo(bookInfo, id) };
   }
   private resolveSort(sort: string | undefined): number {
     return sort === "latest" ? 3 : 1;
@@ -1204,7 +1303,7 @@ export interface FanqieService {
   publications(pageIndex: number, pageCount: number): Promise<FanqieBoard>;
   search(query: string, offset: number, count: number): Promise<{ items: FanqieBook[]; hasMore: boolean; nextOffset: number }>;
   bookDetail(bookId: string): Promise<FanqieBookDetail>;
-  directory(bookId: string): Promise<{ chapters: FanqieChapterMeta[]; bookInfo: Obj }>;
+  directory(bookId: string): Promise<{ chapters: FanqieChapterMeta[]; bookInfo: Obj; summary: FanqieBook | null }>;
   bookComments(bookId: string, opts?: { cursor?: string | undefined; sort?: string | undefined }): Promise<FanqieCommentPage>;
   paragraphComments(bookId: string, itemId: string, paraIndex: number, opts?: { cursor?: string | undefined; sort?: string | undefined }): Promise<FanqieCommentPage>;
   chapterComments(bookId: string, itemId: string, opts?: { cursor?: string | undefined; sort?: string | undefined }): Promise<FanqieCommentPage>;
@@ -1270,6 +1369,17 @@ export function createFanqieService(rootDir: string): FanqieService {
     async directory(bookId) {
       const result = await app.directory(bookId);
       store.appendChapters(bookId, result.chapters, nowIso(), "app-directory");
+      if (result.summary) {
+        store.appendDetail({
+          ...result.summary,
+          status: "",
+          categoryV2: flexStr(result.bookInfo["category_v2"] ?? result.bookInfo["categoryV2"]),
+          lastChapterId: firstStr(result.bookInfo, "last_chapter_item_id"),
+          lastChapterTitle: stripHtmlText(firstStr(result.bookInfo, "last_chapter_title")),
+          lastPublishTime: firstStr(result.bookInfo, "last_publish_time"),
+          chapters: [],
+        }, nowIso());
+      }
       return result;
     },
     async bookComments(bookId, opts = {}) {
