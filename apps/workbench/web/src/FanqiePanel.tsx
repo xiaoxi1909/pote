@@ -72,6 +72,7 @@ interface FqSummary {
   bookId: string;
   itemId: string;
   counts: Record<string, number>;
+  authorParas: number[];
   titleCount: number;
   totalCount: number;
 }
@@ -292,43 +293,60 @@ export function FanqiePanel() {
     cancelRef.current = false;
     setEnrichInfo({ boardId: board.id, done: 0, total: board.items.length });
     setError("");
-    let done = 0;
+    const merged = new Map<string, FqBook>(board.items.map((i) => [i.bookId, i]));
+    const mergeBook = (d: FqBook | FqDetail) => {
+      const prev = merged.get(d.bookId);
+      const next: FqBook = prev
+        ? {
+            ...prev,
+            score: d.score || prev.score,
+            wordCount: d.wordCount || prev.wordCount,
+            readCount: d.readCount ?? prev.readCount,
+            readCountRaw: d.readCountRaw || prev.readCountRaw,
+            chapterCount: d.chapterCount || prev.chapterCount,
+            heat: d.heat || prev.heat,
+            heatValue: d.heatValue ?? prev.heatValue,
+            tags: d.tags?.length ? d.tags : prev.tags,
+            abstract: d.abstract || prev.abstract,
+            categoryV2: ("categoryV2" in d && d.categoryV2) || prev.categoryV2,
+            genre: d.genre || prev.genre,
+            shelfCount: d.shelfCount || prev.shelfCount,
+          }
+        : (d as FqBook);
+      merged.set(d.bookId, next);
+      setBoards((prevBoards) =>
+        prevBoards.map((bd) =>
+          bd.id !== board.id ? bd : { ...bd, items: bd.items.map((x) => (x.bookId === d.bookId ? next : x)) },
+        ),
+      );
+    };
     try {
+      // Phase 1: signed multi-detail batch — the reliable score source.
+      try {
+        const r = await api<{ books: FqBook[] }>("/api/fanqie/multi-detail", {
+          method: "POST",
+          body: JSON.stringify({ bookIds: board.items.map((i) => i.bookId) }),
+        });
+        for (const b of r.books ?? []) mergeBook(b);
+      } catch {
+        /* fall through to the SSR detail phase */
+      }
+      const filled = board.items.filter((i) => merged.get(i.bookId)?.score || merged.get(i.bookId)?.wordCount).length;
+      setEnrichInfo({ boardId: board.id, done: filled, total: board.items.length });
+      // Phase 2: SSR detail pages for books still missing score/word count.
+      let idx = 0;
       for (const it of board.items) {
         if (cancelRef.current) break;
+        idx++;
+        const cur = merged.get(it.bookId);
+        if (cur?.score && cur?.wordCount) continue;
         try {
           const d = await api<FqDetail>("/api/fanqie/book/" + encodeURIComponent(it.bookId) + "/detail");
-          setBoards((prev) =>
-            prev.map((bd) =>
-              bd.id !== board.id
-                ? bd
-                : {
-                    ...bd,
-                    items: bd.items.map((x) =>
-                      x.bookId !== d.bookId
-                        ? x
-                        : {
-                            ...x,
-                            score: d.score || x.score,
-                            wordCount: d.wordCount || x.wordCount,
-                            readCount: d.readCount ?? x.readCount,
-                            readCountRaw: d.readCountRaw || x.readCountRaw,
-                            chapterCount: d.chapterCount || x.chapterCount,
-                            heat: d.heat || x.heat,
-                            heatValue: d.heatValue ?? x.heatValue,
-                            tags: d.tags?.length ? d.tags : x.tags,
-                            abstract: d.abstract || x.abstract,
-                            categoryV2: d.categoryV2 || x.categoryV2,
-                          },
-                    ),
-                  },
-            ),
-          );
+          mergeBook(d);
         } catch {
-          /* skip this book, keep enriching the rest */
+          /* skip this book */
         }
-        done++;
-        setEnrichInfo({ boardId: board.id, done, total: board.items.length });
+        setEnrichInfo({ boardId: board.id, done: idx, total: board.items.length });
       }
     } finally {
       setEnrichInfo(null);
@@ -428,8 +446,8 @@ export function FanqiePanel() {
                     {b.title || "(无标题)"}
                   </button>
                   <span className="muted-note" style={{ flex: 1 }}>{b.author}</span>
-                  <span className="muted-note">{b.category}</span>
-                  {b.tags?.length ? <span className="muted-note">{b.tags.slice(0, 2).join("/")}</span> : null}
+                  <span className="muted-note">{b.categoryV2 || b.category}</span>
+                  {!b.categoryV2 && b.tags?.length ? <span className="muted-note">{b.tags.slice(0, 2).join("/")}</span> : null}
                   {b.chapterCount ? <span className="muted-note">{fmtNum(b.chapterCount)}章</span> : null}
                   <span className="muted-note">评分 {b.score || "—"}</span>
                   {b.heat ? <span className="muted-note">热度 {b.heat}</span> : null}
@@ -493,6 +511,11 @@ export function FanqiePanel() {
               <p className="muted-note" style={{ marginTop: 4 }}>
                 评论最密的段落：{topParas.map(([k, v]) => `#${k}(${v})`).join("  ") || "—"}（把序号填进上面的段落框即可看高赞原话）
               </p>
+              {summary.authorParas?.length ? (
+                <p className="muted-note" style={{ marginTop: 2 }}>
+                  作者下场段落：#{summary.authorParas.join(" #")}（作者本人在这些段落发过评论，引用原话时注意剔除）
+                </p>
+              ) : null}
             </div>
           )}
 

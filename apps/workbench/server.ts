@@ -459,6 +459,23 @@ async function handleApi(
     sendJson(res, 200, { dir, kinds: out });
     return true;
   }
+  if (method === "POST" && pathname === "/api/fanqie/multi-detail") {
+    const body = await readJsonBody<{ bookIds?: unknown }>(req);
+    const ids = Array.isArray(body.bookIds)
+      ? body.bookIds.map((x) => String(x)).filter((x) => /^\d+$/.test(x)).slice(0, 120)
+      : [];
+    if (ids.length === 0) {
+      sendJson(res, 400, { error: "bookIds 必须是非空数字字符串数组" });
+      return true;
+    }
+    try {
+      const books = await getFanqie().multiDetail(ids);
+      sendJson(res, 200, { books });
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : "multi-detail 获取失败（签名通道）" });
+    }
+    return true;
+  }
   if (method === "GET" && pathname === "/api/fanqie/boards") {
     try {
       const boards = await getFanqie().boards();

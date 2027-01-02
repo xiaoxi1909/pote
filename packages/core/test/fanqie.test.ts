@@ -318,13 +318,14 @@ describe("fanqie comment parsing", () => {
 
   it("chapter comment summary keeps title count and drops zeros", () => {
     const s = parseFanqieChapterCommentSummary(
-      { data: { "0": { count: 12 }, "1": { count: 0 }, "10000": { count: 340 } } } as unknown,
+      { data: { "0": { count: 12 }, "1": { count: 0 }, "3": { count: 5, is_author_comment: true }, "10000": { count: 340 } } } as unknown,
       "B",
       "I",
     );
-    expect(s.counts).toEqual({ "0": 12, "10000": 340 });
+    expect(s.counts).toEqual({ "0": 12, "3": 5, "10000": 340 });
+    expect(s.authorParas).toEqual([3]);
     expect(s.titleCount).toBe(340);
-    expect(s.totalCount).toBe(352);
+    expect(s.totalCount).toBe(357);
   });
 });
 
@@ -457,6 +458,92 @@ describe("fanqie score normalization + heat (deep-dug field semantics)", () => {
     );
     expect(page.score).toBe("9.3");
     expect(page.scoreCount).toBe(12345);
+  });
+});
+
+describe("fanqie grouped categories + multi-detail + directory extras", () => {
+  it("rankCategoryTypeList grouped object (male/female) parses with default types", () => {
+    const html = '<html><body><script>window.__INITIAL_STATE__={"rank":{'
+      + '"book_list":[],"readRankList":[],"newRankList":[],'
+      + '"rankCategoryTypeList":{"female":[{"id":"1139","name":"古风"}],"male":[{"id":"1141","name":"西方奇幻"}]}}'
+      + "};</script></body></html>";
+    const { categories } = parseFanqieRankBoards(html);
+    expect(categories).toEqual([
+      { id: "1141", name: "西方奇幻", type: 1 },
+      { id: "1139", name: "古风", type: 2 },
+    ]);
+  });
+
+  it("multiDetail batches signed rows and preserves order/scores", async () => {
+    const seen: string[] = [];
+    const fetcher = vi.fn(async (url: string) => {
+      seen.push(url);
+      if (url.includes("device_register")) {
+        return {
+          ok: true, status: 200,
+          text: async () => JSON.stringify({ device_id_str: "8800112233", install_id_str: "9900445566" }),
+          headers: { get: () => null, getSetCookie: () => [] as string[] },
+        };
+      }
+      return {
+        ok: true, status: 200,
+        text: async () => JSON.stringify({
+          code: 0,
+          data: [
+            { book_id: "222", book_name: "乙书", author: "作者乙", score: "9.8", word_number: 200000 },
+            { book_id: "111", book_name: "甲书", author: "作者甲", score: "0", rank_score: "3.031亿热度" },
+          ],
+        }),
+        headers: { get: () => null, getSetCookie: () => [] as string[] },
+      };
+    });
+    tmpRoot = mkdtempSync(join(tmpdir(), "pote-fqmd-"));
+    const client = new FanqieAppClient({ rootDir: tmpRoot, fetcher: fetcher as never, now: () => 1700000000000 });
+    const books = await client.multiDetail(["111", "222", "bad-id", "111"]);
+    expect(books.map((b) => b.bookId)).toEqual(["111", "222"]);
+    expect(books[1]!.score).toBe("9.8");
+    expect(books[0]!.score).toBe("");
+    expect(books[0]!.heat).toBe("3.031亿热度");
+    expect(seen.some((u) => u.includes("multi-detail") && u.includes("book_id=111%2C222"))).toBe(true);
+  });
+
+  it("directory captures content_md5/version/is_review and book_info summary", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url.includes("device_register")) {
+        return {
+          ok: true, status: 200,
+          text: async () => JSON.stringify({ device_id_str: "8800112233", install_id_str: "9900445566" }),
+          headers: { get: () => null, getSetCookie: () => [] as string[] },
+        };
+      }
+      return {
+        ok: true, status: 200,
+        text: async () => JSON.stringify({
+          code: 0,
+          data: {
+            item_data_list: [{
+              item_id: "555", title: "第1章 开端", volume_name: "第一卷",
+              chapter_word_number: 2100, chapter_type: 0,
+              content_md5: "abc123", version: "7", is_review: true, first_pass_time: 1700000000,
+            }],
+            book_info: {
+              book_id: "999", book_name: "测试书", author: "作者", category: "悬疑脑洞",
+              pure_category_tags: "无限流", score: "9.7", word_number: 500000,
+              read_count: "8888", creation_status: "0",
+            },
+          },
+        }),
+        headers: { get: () => null, getSetCookie: () => [] as string[] },
+      };
+    });
+    tmpRoot = mkdtempSync(join(tmpdir(), "pote-fqdir-"));
+    const client = new FanqieAppClient({ rootDir: tmpRoot, fetcher: fetcher as never, now: () => 1700000000000 });
+    const dir = await client.directory("999");
+    expect(dir.chapters[0]!.contentMd5).toBe("abc123");
+    expect(dir.chapters[0]!.version).toBe("7");
+    expect(dir.chapters[0]!.isReview).toBe(true);
+    expect(dir.summary?.score).toBe("9.7");
+    expect(dir.summary?.tags).toContain("无限流");
   });
 });
 

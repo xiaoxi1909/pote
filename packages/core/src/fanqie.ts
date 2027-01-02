@@ -34,7 +34,7 @@ export const FANQIE_DATA_SPEC: FanqieDataFieldSpec[] = [
   { field: "heat （热度）", source: "rank_score （top/推荐榜）", downstreamUse: "热门榜主指标，原串如 3.031亿热度；同书多次快照 = 热度走势，判断题材冷热周期" },
   { field: "readCount （在读人数）", source: "rank SSR/search/detail", downstreamUse: "真实读者规模；与 heat 互补（热度含运营加权，在读更接近真实阅读）" },
   { field: "shelfCount （加入书架）", source: "search", downstreamUse: "收藏意愿：从曝光到追读的转化信号，比热度更难刷" },
-  { field: "score （评分，归一化）", source: "score/rank_score （部分榜单）/detail/书评页", downstreamUse: "质量信号；0 与热度串必须置空（NormalizeBookScore 口径），否则误判" },
+  { field: "score （评分，归一化）", source: "App multi-detail（批量30）/book_info/书评页/搜索行；SSR详情与热门榜行常缺失", downstreamUse: "质量信号；0 与热度串必须置空（NormalizeBookScore 口径）。列表与 SSR 详情的 score 不可靠，权威来源是签名通道的 multi-detail 与目录 book_info（Go 参考仓的整个评分缓存子系统即为此存在）" },
   { field: "scoreCount （评分人数）", source: "book-comment extra （score_cnt）", downstreamUse: "评分可信度门槛：几十人评的 9.8 与万人评的 9.8 不能同等对待" },
   { field: "wordCount/chapterCount", source: "rank SSR/search/detail", downstreamUse: "体量分级：决定全本深读还是采样窗口；薄接口（热门榜）无此字段，靠详情页补" },
   { field: "creationStatus/status/lastPublishTime", source: "rank/detail", downstreamUse: "连载/完结 + 更新活跃度：新书冲榜期与完结书全本深读是两种策略" },
@@ -92,6 +92,9 @@ export interface FanqieChapterMeta {
   paidPublication: boolean;
   paidStory: boolean;
   realOrder: number;
+  contentMd5: string;
+  version: string;
+  isReview: boolean;
   firstPassTime: number;
 }
 export interface FanqieBookDetail extends FanqieBook {
@@ -152,6 +155,7 @@ export interface FanqieChapterCommentSummary {
   bookId: string;
   itemId: string;
   counts: Record<string, number>;
+  authorParas: number[];
   titleCount: number;
   totalCount: number;
 }
@@ -382,18 +386,30 @@ export function parseFanqieRankBoards(html: string): { boards: FanqieBoard[]; ca
     mk("read_rank", "阅读榜", asArr(rank["readRankList"])),
     mk("new_rank", "新书榜", asArr(rank["newRankList"])),
   ].filter((b) => b.items.length > 0);
-  const rawCats = asArr(rank["rankCategoryTypeList"]);
-  const categories = rawCats
-    .map((x) => {
-      const o = asObj(x) ?? {};
-      const rawName = firstStr(o, "name", "cat_name", "catName");
-      return {
-        id: firstStr(o, "id", "type_id", "typeId") || String(flexInt(o["type"])),
-        name: decodeFanqiePUA(stripHtmlText(rawName), fontId || undefined).text,
-        type: flexInt(o["type"]),
-      };
-    })
-    .filter((c) => c.id || c.name);
+  const parseCatRow = (x: unknown, defaultType: number) => {
+    const o = asObj(x) ?? {};
+    const rawName = firstStr(o, "name", "Name", "cat_name", "catName");
+    const t = flexInt(o["type"]);
+    return {
+      id: firstStr(o, "id", "type_id", "typeId") || String(t || defaultType),
+      name: decodeFanqiePUA(stripHtmlText(rawName), fontId || undefined).text,
+      type: t || defaultType,
+    };
+  };
+  let categories: { id: string; name: string; type: number }[] = [];
+  const rawCatsObj = asObj(rank["rankCategoryTypeList"]);
+  if (rawCatsObj && !Array.isArray(rank["rankCategoryTypeList"])) {
+    // Grouped shape: { male: [...], female: [...], ... } — male (type 1) first.
+    const groupOrder = (k: string) => (k.toLowerCase() === "male" ? 0 : k.toLowerCase() === "female" ? 1 : 2);
+    const groupDefault = (k: string) => (k.toLowerCase() === "male" ? 1 : k.toLowerCase() === "female" ? 2 : 0);
+    const keys = Object.keys(rawCatsObj).sort((a, b) => groupOrder(a) - groupOrder(b) || a.localeCompare(b));
+    for (const k of keys) {
+      for (const row of asArr(rawCatsObj[k])) categories.push(parseCatRow(row, groupDefault(k)));
+    }
+  } else {
+    categories = asArr(rank["rankCategoryTypeList"]).map((x) => parseCatRow(x, 0));
+  }
+  categories = categories.filter((c) => c.id || c.name);
   return { boards, categories };
 }
 export function parseFanqieBookListEnvelope(text: string, id: string, name: string): FanqieBoard {
@@ -515,6 +531,9 @@ export function parseFanqieBookDetailHtml(html: string, expectedBookId: string):
         paidPublication: flexBool(o["isPaidPublication"] ?? o["paid_publication"]),
         paidStory: flexBool(o["isPaidStory"] ?? o["paid_story"]),
         realOrder: flexInt(o["realChapterOrder"] ?? o["real_order"]) || chapters.length + 1,
+        contentMd5: "",
+        version: "",
+        isReview: false,
         firstPassTime: flexInt(o["firstPassTime"] ?? o["first_pass_time"]),
       });
     }
@@ -691,6 +710,7 @@ export function parseFanqieChapterCommentSummary(
   const data = asObj(dataIn) ?? {};
   const inner = asObj(data["data"]) ?? data;
   const counts: Record<string, number> = {};
+  const authorParas: number[] = [];
   let titleCount = 0;
   let totalCount = 0;
   for (const [k, v] of Object.entries(inner)) {
@@ -702,10 +722,11 @@ export function parseFanqieChapterCommentSummary(
     const isAuthor = flexBool(entry["is_author_comment"]);
     if (cnt <= 0 && !isAuthor) continue;
     counts[String(idx)] = cnt;
+    if (isAuthor) authorParas.push(idx);
     if (idx === 10000) titleCount = cnt;
     totalCount += cnt;
   }
-  return { bookId, itemId, counts, titleCount, totalCount };
+  return { bookId, itemId, counts, authorParas, titleCount, totalCount };
 }
 
 // ---------------------------------------------------------------------------
@@ -1158,6 +1179,9 @@ export class FanqieAppClient {
         paidPublication: false,
         paidStory: false,
         realOrder: i + 1,
+        contentMd5: flexStr(o["content_md5"]).trim(),
+        version: flexStr(o["version"]).trim(),
+        isReview: flexBool(o["is_review"]),
         firstPassTime: flexInt(o["first_pass_time"]),
       };
     }).filter((c) => c.itemId);
@@ -1227,6 +1251,32 @@ export class FanqieAppClient {
     opts: { cursor?: string | undefined; sort?: string | undefined } = {},
   ): Promise<FanqieCommentPage> {
     return this.paragraphComments(bookId, itemId, 10000, opts);
+  }
+  // Batch book summaries via /reading/bookapi/multi-detail/v (30 ids per
+  // call). This is the reliable score source for list rows: the same
+  // rawRankBook shape, but App-channel rows actually carry `score`.
+  async multiDetail(bookIds: string[]): Promise<FanqieBook[]> {
+    const valid: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of bookIds) {
+      const t = String(raw).trim();
+      if (!/^\d+$/.test(t) || seen.has(t)) continue;
+      seen.add(t);
+      valid.push(t);
+    }
+    const byId = new Map<string, FanqieBook>();
+    for (let i = 0; i < valid.length; i += 30) {
+      const chunk = valid.slice(i, i + 30);
+      const data = await this.signedRequest("GET", "/reading/bookapi/multi-detail/v", [["book_id", chunk.join(",")]]);
+      const rows = Array.isArray(data) ? data : asArr(asObj(data)?.["data"]);
+      for (const r of rows) {
+        const o = asObj(r);
+        if (!o) continue;
+        const book = mapRawBook(o, "");
+        if (book.bookId) byId.set(book.bookId, book);
+      }
+    }
+    return valid.map((id) => byId.get(id)).filter((b): b is FanqieBook => !!b);
   }
   async chapterCommentSummary(bookId: string, itemId: string): Promise<FanqieChapterCommentSummary> {
     const bid = this.assertNumericId(bookId, "book");
@@ -1308,6 +1358,7 @@ export interface FanqieService {
   paragraphComments(bookId: string, itemId: string, paraIndex: number, opts?: { cursor?: string | undefined; sort?: string | undefined }): Promise<FanqieCommentPage>;
   chapterComments(bookId: string, itemId: string, opts?: { cursor?: string | undefined; sort?: string | undefined }): Promise<FanqieCommentPage>;
   chapterCommentSummary(bookId: string, itemId: string): Promise<FanqieChapterCommentSummary>;
+  multiDetail(bookIds: string[]): Promise<FanqieBook[]>;
 }
 
 export function createFanqieService(rootDir: string): FanqieService {
@@ -1399,6 +1450,22 @@ export function createFanqieService(rootDir: string): FanqieService {
       const summary = await app.chapterCommentSummary(bookId, itemId);
       store.appendChapterSummary(summary, nowIso());
       return summary;
+    },
+    async multiDetail(bookIds) {
+      const books = await app.multiDetail(bookIds);
+      const fetchedAt = nowIso();
+      for (const b of books) {
+        store.appendDetail({
+          ...b,
+          status: "",
+          categoryV2: [b.category, ...b.tags].filter(Boolean).join("/"),
+          lastChapterId: "",
+          lastChapterTitle: "",
+          lastPublishTime: "",
+          chapters: [],
+        }, fetchedAt);
+      }
+      return books;
     },
   };
 }
