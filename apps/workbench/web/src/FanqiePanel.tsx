@@ -14,6 +14,9 @@ interface FqBook {
   readCountRaw: string;
   readCount: number | null;
   shelfCount: string;
+  genre: string;
+  heat: string;
+  heatValue: number | null;
   chapterCount: number;
   pageUrl: string;
   fontUnmapped: boolean;
@@ -328,8 +331,9 @@ export function FanqiePanel() {
                   <span className="muted-note" style={{ flex: 1 }}>{b.author}</span>
                   <span className="muted-note">{b.category}</span>
                   <span className="muted-note">评分 {b.score || "—"}</span>
+                  {b.heat ? <span className="muted-note">热度 {b.heat}</span> : null}
                   <span className="muted-note">在读 {fmtNum(b.readCount ?? null)}</span>
-                  <span className="muted-note">{fmtNum(b.wordCount)}字</span>
+                  <span className="muted-note">{b.wordCount ? fmtNum(b.wordCount) + "字" : "字数见详情"}</span>
                   <span className="muted-note">{b.creationStatus === "0" ? "连载" : b.creationStatus === "1" ? "完结" : b.creationStatus || "—"}</span>
                 </div>
               ))}

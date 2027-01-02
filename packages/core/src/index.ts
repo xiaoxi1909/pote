@@ -15,6 +15,7 @@ export {
   parseFanqieCommentsData,
   parseFanqieChapterCommentSummary,
   parseReadCount,
+  normalizeFanqieScore,
   FanqieWebClient,
   FanqieAppClient,
   FanqieSnapshotStore,

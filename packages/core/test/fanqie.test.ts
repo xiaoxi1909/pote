@@ -15,6 +15,7 @@ import {
   parseFanqieRankBoards,
   parseFanqieSearchEnvelope,
   parseReadCount,
+  normalizeFanqieScore,
 } from "../src/fanqie.js";
 import {
   fanqieAssembleMedusa,
@@ -145,8 +146,7 @@ const RANK_HTML = `<!doctype html><html><head>
 "category":"玄幻",
 "creation_status":0,
 "thumb_url":"https://example.com/cover.jpg",
-"score":"9.1",
-"rank_score":"9.3",
+"rank_score":"9.5",
 "word_number":123456,
 "read_count":"12.3万",
 "add_bookshelf_count":9999,
@@ -173,7 +173,7 @@ window.__INITIAL_STATE__={"page":{
 "status":0,
 "wordNumber":17153943,
 "readCount":"500万",
-"score":"9.3",
+"score":"9.8分",
 "chapterTotal":2,
 "lastChapterItemId":"7228940788351110999",
 "lastChapterTitle":"第2688章 大结局",
@@ -202,6 +202,7 @@ describe("fanqie web parsing", () => {
     expect(d.bookId).toBe("7228940788351110182");
     expect(d.title).toBe("不死帝师");
     expect(d.categoryV2).toBe("历史/架空历史");
+    expect(d.score).toBe("9.8");
     expect(d.chapters).toHaveLength(2);
     expect(d.chapters[0]!.itemId).toBe("7228940788351110001");
     expect(d.chapters[0]!.volumeName).toBe("默认卷");
@@ -323,6 +324,65 @@ describe("fanqie comment parsing", () => {
     expect(s.counts).toEqual({ "0": 12, "10000": 340 });
     expect(s.titleCount).toBe(340);
     expect(s.totalCount).toBe(352);
+  });
+});
+
+describe("fanqie score normalization + heat (deep-dug field semantics)", () => {
+  it("NormalizeBookScore port: ratings only, heat strings rejected", () => {
+    expect(normalizeFanqieScore("9.9")).toBe("9.9");
+    expect(normalizeFanqieScore("9.8分")).toBe("9.8");
+    expect(normalizeFanqieScore("★9.4")).toBe("9.4");
+    expect(normalizeFanqieScore("0")).toBe("");
+    expect(normalizeFanqieScore("3.031亿热度")).toBe("");
+    expect(normalizeFanqieScore("")).toBe("");
+    expect(normalizeFanqieScore("10")).toBe("10.0");
+    expect(normalizeFanqieScore("10.5")).toBe("");
+    expect(normalizeFanqieScore("-1")).toBe("");
+  });
+
+  it("top_book_list-style thin rows: heat preserved, score empty, raw kept", () => {
+    const env = JSON.stringify({
+      code: 0,
+      data: {
+        book_list: [{
+          book_id: "7143038691944959011",
+          book_name: "十日终焉",
+          author: "杀虫队队员",
+          category: "悬疑脑洞",
+          creation_status: 1,
+          rank_score: "3.031亿热度",
+        }],
+        has_more: false,
+      },
+    });
+    const b = parseFanqieBookListEnvelope(env, "top_books", "热门榜");
+    const it0 = b.items[0]!;
+    expect(it0.title).toBe("十日终焉");
+    expect(it0.score).toBe("");
+    expect(it0.heat).toBe("3.031亿热度");
+    expect(it0.heatValue).toBe(303100000);
+    expect(it0.wordCount).toBe(0);
+    expect(it0.raw?.["rank_score"]).toBe("3.031亿热度");
+  });
+
+  it("SSR rank rows: numeric rank_score becomes the score, not heat", () => {
+    const { boards } = parseFanqieRankBoards(RANK_HTML);
+    expect(boards[0]!.items[0]!.score).toBe("9.5");
+    expect(boards[0]!.items[0]!.heat).toBe("");
+    expect(boards[0]!.items[0]!.raw?.["book_id"]).toBe("7287737221804491800");
+  });
+
+  it("book comment page carries scoreCount from score_cnt", () => {
+    const page = parseFanqieCommentsData(
+      {
+        data_list: [],
+        common_list_info: { total: 0, has_more: false },
+        extra: { book_info: { score: "9.3" }, score_cnt: 12345 },
+      },
+      { bookId: "B", itemId: "B", kind: "book", paraIndex: -1 },
+    );
+    expect(page.score).toBe("9.3");
+    expect(page.scoreCount).toBe(12345);
   });
 });
 

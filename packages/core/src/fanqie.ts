@@ -25,22 +25,35 @@ export interface FanqieDataFieldSpec {
   downstreamUse: string;
 }
 export const FANQIE_DATA_SPEC: FanqieDataFieldSpec[] = [
-  { field: "bookId", source: "rank/search/detail", downstreamUse: "stable key joining books, chapters and comments" },
-  { field: "title/author", source: "rank/search/detail", downstreamUse: "display + dedupe against local samples" },
-  { field: "abstract", source: "rank/search/detail", downstreamUse: "genre/promise sniffing before deep read" },
-  { field: "category/categoryV2", source: "rank/detail", downstreamUse: "genre slicing (e.g. 玄幻脑洞) for material mining" },
-  { field: "creationStatus/status", source: "rank/detail", downstreamUse: "连载/完结 filter; 完结书适合全本深读" },
-  { field: "score", source: "rank/detail/book-comment extra", downstreamUse: "quality signal; 部落书评页评分" },
-  { field: "wordCount/chapterCount", source: "rank/detail/directory", downstreamUse: "length class; 采样窗口与全本下载决策" },
-  { field: "readCount (在读人数)", source: "rank/recommend/search", downstreamUse: "heat ranking + snapshot trend over time" },
-  { field: "shelfCount (加入书架)", source: "search", downstreamUse: "second heat signal, less campaign-inflated" },
-  { field: "coverUrl/pageUrl", source: "all", downstreamUse: "evidence links back to the platform page" },
-  { field: "lastChapterTitle/lastPublishTime", source: "detail", downstreamUse: "更新活跃度; 判断是否值得追更采样" },
-  { field: "boardId/boardName/rank/fetchedAt", source: "snapshot wrapper", downstreamUse: "榜单来源与时间序列; 同一本书的热度变化" },
-  { field: "chapters[] itemId/title/order/volume/needPay", source: "detail SSR + app directory", downstreamUse: "章节定位、段评归属、后续正文采样计划" },
-  { field: "comments: text/likes/replyCount/createdAt/paraIndex/paraQuote", source: "app commentapi (signed)", downstreamUse: "素材原话与摩擦证据的核心来源（段评/章评/书评）" },
-  { field: "comments: author/isAuthor", source: "app commentapi", downstreamUse: "作者本人发言单独标记, 避免当读者证据误用" },
-  { field: "raw snapshot line", source: "store", downstreamUse: "解析口径变化时可重解析, 不必重抓" },
+  // ---- 发现层：决定深读哪本书（榜单/搜索/详情元数据重复抓取形成时间序列）----
+  { field: "bookId", source: "all", downstreamUse: "稳定主键，串联榜单、目录、评论三层；跨次抓取去重键" },
+  { field: "title/author", source: "rank/search/detail", downstreamUse: "展示与同作者追踪（同一作者多本入榜 = 值得深读的信号源）" },
+  { field: "abstract", source: "rank/search/detail", downstreamUse: "开书承诺识别：简介文案结构（抛什么问题、卖什么爽）决定候选缺口的切口" },
+  { field: "category/categoryV2", source: "rank/search/detail", downstreamUse: "题材切片：悬疑脑洞/传统玄幻/都市高武等细粒度赛道，按赛道筛缺口卡与素材" },
+  { field: "genre", source: "search", downstreamUse: "通道过滤（0=小说，6=出版；短剧等非小说直接剔除）" },
+  { field: "heat （热度）", source: "rank_score （top/推荐榜）", downstreamUse: "热门榜主指标，原串如 3.031亿热度；同书多次快照 = 热度走势，判断题材冷热周期" },
+  { field: "readCount （在读人数）", source: "rank SSR/search/detail", downstreamUse: "真实读者规模；与 heat 互补（热度含运营加权，在读更接近真实阅读）" },
+  { field: "shelfCount （加入书架）", source: "search", downstreamUse: "收藏意愿：从曝光到追读的转化信号，比热度更难刷" },
+  { field: "score （评分，归一化）", source: "score/rank_score （部分榜单）/detail/书评页", downstreamUse: "质量信号；0 与热度串必须置空（NormalizeBookScore 口径），否则误判" },
+  { field: "scoreCount （评分人数）", source: "book-comment extra （score_cnt）", downstreamUse: "评分可信度门槛：几十人评的 9.8 与万人评的 9.8 不能同等对待" },
+  { field: "wordCount/chapterCount", source: "rank SSR/search/detail", downstreamUse: "体量分级：决定全本深读还是采样窗口；薄接口（热门榜）无此字段，靠详情页补" },
+  { field: "creationStatus/status/lastPublishTime", source: "rank/detail", downstreamUse: "连载/完结 + 更新活跃度：新书冲榜期与完结书全本深读是两种策略" },
+  { field: "coverUrl/pageUrl", source: "all", downstreamUse: "封面展示 + 番茄原页证据回链" },
+  // ---- 结构层：章节级骨架（detail SSR + App 目录）----
+  { field: "chapters[].itemId/title/order/realOrder", source: "detail/App目录", downstreamUse: "章节定位、章题节奏分析（标题是否章章抛问题）" },
+  { field: "chapters[].wordCount", source: "App目录 chapter_word_number", downstreamUse: "单章长度分布：快节奏爽文 vs 慢热铺垫的体量指纹" },
+  { field: "chapters[].firstPassTime", source: "detail/App目录", downstreamUse: "发布时间序列：更新频率、断更与爆更检测" },
+  { field: "chapters[].needPay/locked/paidPublication/paidStory", source: "detail SSR （App目录为 chapter_type)", downstreamUse: "付费墙位置 = 免费可读窗口边界；采样计划据此划定（只存元数据，不绕鉴权）" },
+  { field: "volumeName/volumeNames", source: "detail/App目录", downstreamUse: "分卷结构：卷目标与卷尾钩子的命名习惯" },
+  // ---- 证据层：评论原话（App 签名通道）----
+  { field: "paragraphCounts （para→count)", source: "idea/list", downstreamUse: "段落热力图：哪一段被评论淹没 = 哪一段真正戳中读者，先看这里再看原话" },
+  { field: "comments.text/likes/replyCount", source: "comment/list 按赞排序", downstreamUse: "高赞原话素材仓：读者自己说出的爽点与槽点，后续缺口卡证据的唯一合法来源" },
+  { field: "comments.paraQuote/paraIndex", source: "comment expand/source", downstreamUse: "原话锚点：脱离上下文的评论无法成立，必须带段落原文（章题 para=10000)" },
+  { field: "comments.isAuthor/isVip/createdAt", source: "comment user_tag", downstreamUse: "作者本人发言单独剔除防误用；时间窗对齐版本与读者情绪周期" },
+  // ---- 溯源层 ----
+  { field: "fetchedAt/boardId/source", source: "snapshot wrapper", downstreamUse: "时间序列与通道溯源：同一本书在不同榜单/时间的交叉比对" },
+  { field: "raw （原始行全量）", source: "list/search 原始 row、detail page 对象", downstreamUse: "字段口径升级时可回放重解析、永不丢数据；薄接口的真实字段以 raw 为准持续反哺映射" },
+  { field: "fontUnmapped/rawFontUrl", source: "PUA 解码", downstreamUse: "书名作者解码可信度标记；字体轮换时原文保留不静默吞字" },
 ];
 
 // ---------------------------------------------------------------------------
@@ -59,9 +72,13 @@ export interface FanqieBook {
   readCountRaw: string;
   readCount: number | null;
   shelfCount: string;
+  genre: string;
+  heat: string;
+  heatValue: number | null;
   chapterCount: number;
   pageUrl: string;
   fontUnmapped: boolean;
+  raw: Obj | null;
 }
 export interface FanqieChapterMeta {
   itemId: string;
@@ -70,6 +87,10 @@ export interface FanqieChapterMeta {
   order: number;
   wordCount: number;
   needPay: boolean;
+  locked: boolean;
+  paidPublication: boolean;
+  paidStory: boolean;
+  realOrder: number;
   firstPassTime: number;
 }
 export interface FanqieBookDetail extends FanqieBook {
@@ -124,6 +145,7 @@ export interface FanqieCommentPage {
   cursor: string;
   paraQuote: string;
   score: string;
+  scoreCount: number;
 }
 export interface FanqieChapterCommentSummary {
   bookId: string;
@@ -241,6 +263,29 @@ export function parseReadCount(raw: string | null | undefined): number | null {
   const mult = m[2] === "亿" ? 1e8 : m[2] === "万" ? 1e4 : 1;
   return Math.round(n * mult);
 }
+// Port of MyDouyin NormalizeBookScore: genuine ratings are numeric in
+// (0, 10] (one decimal). Zero, negatives and popularity strings such as
+// "3.031亿热度" are NOT scores and normalize to "".
+export function normalizeFanqieScore(raw: string | null | undefined): string {
+  if (!raw) return "";
+  let t = raw.trim();
+  if (t.startsWith("★")) t = t.slice(1);
+  if (t.endsWith("分")) t = t.slice(0, -1);
+  t = t.trim();
+  if (!t) return "";
+  const v = Number(t);
+  if (!Number.isFinite(v) || v <= 0 || v > 10) return "";
+  const r = Math.round(v * 10) / 10;
+  if (r <= 0 || r > 10) return "";
+  return r.toFixed(1);
+}
+function scoreAndHeat(r: Obj): { score: string; heat: string; heatValue: number | null } {
+  const score = normalizeFanqieScore(firstStr(r, "score"));
+  const rankRaw = firstStr(r, "rank_score");
+  const rankScore = normalizeFanqieScore(rankRaw);
+  const heat = rankScore ? "" : rankRaw;
+  return { score: score || rankScore, heat, heatValue: heat ? parseReadCount(heat) : null };
+}
 function extractInitialState(html: string): Obj {
   const marker = "window.__INITIAL_STATE__";
   let searchFrom = 0;
@@ -289,23 +334,34 @@ function mapRawBook(r: Obj, fontId: string): FanqieBook {
   const dec = (s: string) => decodeFanqiePUA(stripHtmlText(s), fontId || undefined);
   const titleD = dec(firstStr(r, "book_name", "bookName", "title"));
   const authorD = dec(firstStr(r, "author"));
+  const abstractD = dec(firstStr(r, "abstract", "desc"));
+  let categoryD = dec(firstStr(r, "category", "book_type"));
+  if (!categoryD.text) {
+    const cv2 = categoryV2ToText(r["categoryV2"]);
+    if (cv2) categoryD = dec(cv2.split(/[/|]/)[0] ?? "");
+  }
   const readRaw = firstStr(r, "read_count", "readCount");
+  const { score, heat, heatValue } = scoreAndHeat(r);
   return {
     bookId: firstStr(r, "book_id", "bookId"),
     title: titleD.text,
     author: authorD.text,
-    abstract: dec(firstStr(r, "abstract", "desc")).text,
-    category: dec(firstStr(r, "category")).text,
+    abstract: abstractD.text,
+    category: categoryD.text,
     creationStatus: firstStr(r, "creation_status", "creationStatus"),
     coverUrl: firstStr(r, "thumb_url", "thumbUri", "cover_url").trim(),
-    score: firstStr(r, "score", "rank_score"),
+    score,
+    genre: firstStr(r, "genre"),
+    heat,
+    heatValue,
     wordCount: flexInt(r["word_number"] ?? r["wordNumber"]),
     readCountRaw: readRaw,
     readCount: parseReadCount(readRaw),
     shelfCount: firstStr(r, "add_bookshelf_count", "shelf_count"),
     chapterCount: flexInt(r["chapterTotal"] ?? r["chapter_count"]),
     pageUrl: firstStr(r, "page_url"),
-    fontUnmapped: titleD.unmapped || authorD.unmapped,
+    fontUnmapped: titleD.unmapped || authorD.unmapped || abstractD.unmapped || categoryD.unmapped,
+    raw: r,
   };
 }
 export function parseFanqieRankBoards(html: string): { boards: FanqieBoard[]; categories: { id: string; name: string; type: number }[] } {
@@ -397,11 +453,16 @@ export function parseFanqieBookDetailHtml(html: string, expectedBookId: string):
         order: chapters.length + 1,
         wordCount: flexInt(o["wordNumber"] ?? o["word_number"] ?? o["chapter_word_number"]),
         needPay: flexBool(o["needPay"] ?? o["need_pay"]),
+        locked: flexBool(o["isChapterLock"] ?? o["locked"]),
+        paidPublication: flexBool(o["isPaidPublication"] ?? o["paid_publication"]),
+        paidStory: flexBool(o["isPaidStory"] ?? o["paid_story"]),
+        realOrder: flexInt(o["realChapterOrder"] ?? o["real_order"]) || chapters.length + 1,
         firstPassTime: flexInt(o["firstPassTime"] ?? o["first_pass_time"]),
       });
     }
   });
   const readRaw = firstStr(p, "readCount", "read_count");
+  const sh = scoreAndHeat(p);
   const bookId = firstStr(p, "bookId", "book_id") || expectedBookId;
   return {
     bookId,
@@ -411,7 +472,10 @@ export function parseFanqieBookDetailHtml(html: string, expectedBookId: string):
     category,
     creationStatus: firstStr(p, "creationStatus", "creation_status"),
     coverUrl: firstStr(p, "thumbUri", "thumb_url", "cover_url").trim(),
-    score: firstStr(p, "score", "rank_score"),
+    score: sh.score,
+    genre: firstStr(p, "genre"),
+    heat: sh.heat,
+    heatValue: sh.heatValue,
     wordCount: flexInt(p["wordNumber"] ?? p["word_number"]),
     readCountRaw: readRaw,
     readCount: parseReadCount(readRaw),
@@ -419,6 +483,7 @@ export function parseFanqieBookDetailHtml(html: string, expectedBookId: string):
     chapterCount: flexInt(p["chapterTotal"] ?? p["chapter_count"]) || chapters.length,
     pageUrl: `https://fanqienovel.com/page/${bookId}`,
     fontUnmapped: false,
+    raw: { ...p, chapterListWithVolume: undefined },
     status: firstStr(p, "status"),
     categoryV2: catV2,
     lastChapterId: firstStr(p, "lastChapterItemId", "last_chapter_item_id"),
@@ -538,9 +603,16 @@ export function parseFanqieCommentsData(
     void sticker;
   }
   let score = "";
+  let scoreCount = 0;
   if (ctx.kind === "book") {
-    score = flexStr(asObj(extra["book_info"])?.["score"]) || flexStr(extra["credibility_score"]);
+    score = flexStr(asObj(extra["book_info"])?.["score"]);
+    if (score === "" || score === "0" || score.startsWith("-")) score = flexStr(extra["credibility_score"]);
     if (score === "0" || score.startsWith("-")) score = "";
+    const norm = normalizeFanqieScore(score);
+    if (norm) score = norm;
+    scoreCount = flexInt(extra["score_cnt"]);
+    if (scoreCount <= 0) scoreCount = flexInt(extra["credibility_score_count"]);
+    if (scoreCount < 0) scoreCount = 0;
   }
   return {
     items,
@@ -549,6 +621,7 @@ export function parseFanqieCommentsData(
     cursor: flexBool(info["has_more"]) ? flexStr(info["cursor"]) : "",
     paraQuote: pageQuote.slice(0, 2000),
     score,
+    scoreCount,
   };
 }
 export function parseFanqieChapterCommentSummary(
@@ -983,6 +1056,10 @@ export class FanqieAppClient {
         order: i + 1,
         wordCount: flexInt(o["chapter_word_number"]),
         needPay: flexStr(o["chapter_type"]) === "1" || flexBool(o["need_pay"]),
+        locked: false,
+        paidPublication: false,
+        paidStory: false,
+        realOrder: i + 1,
         firstPassTime: flexInt(o["first_pass_time"]),
       };
     }).filter((c) => c.itemId);
