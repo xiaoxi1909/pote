@@ -424,6 +424,41 @@ async function handleApi(
     sendJson(res, 200, { fields: FANQIE_DATA_SPEC });
     return true;
   }
+  if (method === "GET" && pathname === "/api/fanqie/snapshots") {
+    const u = new URL(req.url ?? "", "http://localhost");
+    const limit = Math.min(50, Math.max(1, Number(u.searchParams.get("limit") ?? 10) || 10));
+    const dir = join(store.rootDir, "fanqie");
+    const kinds: Record<string, { file: string; label: string }> = {
+      ranks: { file: "ranks.jsonl", label: "榜单快照" },
+      details: { file: "details.jsonl", label: "书籍详情" },
+      chapters: { file: "chapters.jsonl", label: "章节目录" },
+      comments: { file: "comments.jsonl", label: "评论" },
+      paragraph_counts: { file: "paragraph_counts.jsonl", label: "段评计数" },
+    };
+    const out: Record<string, { label: string; count: number; recent: unknown[] }> = {};
+    for (const [kind, spec] of Object.entries(kinds)) {
+      const fp = join(dir, spec.file);
+      let lines: string[] = [];
+      try {
+        if (existsSync(fp)) lines = readFileSync(fp, "utf-8").split("\n").filter((l) => l.trim());
+      } catch {
+        lines = [];
+      }
+      const recent = lines
+        .slice(-limit)
+        .map((l) => {
+          try {
+            return JSON.parse(l) as unknown;
+          } catch {
+            return l;
+          }
+        })
+        .reverse();
+      out[kind] = { label: spec.label, count: lines.length, recent };
+    }
+    sendJson(res, 200, { dir, kinds: out });
+    return true;
+  }
   if (method === "GET" && pathname === "/api/fanqie/boards") {
     try {
       const boards = await getFanqie().boards();

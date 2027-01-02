@@ -19,6 +19,7 @@ import {
   saveBrowserKey,
 } from "./browser-ai";
 import { DirectorView } from "./DirectorView";
+import { FanqiePanel } from "./FanqiePanel";
 import { MaterialSearchSettings } from "./MaterialSearchSettings";
 import { MaterialPicker } from "./MaterialPicker";
 import { TraceDrawer } from "./TraceDrawer";
@@ -41,7 +42,7 @@ import {
   type SparkCard,
 } from "./types";
 
-type TabKey = "spark" | "books" | "settings";
+type TabKey = "spark" | "books" | "fanqie" | "settings";
 
 const ROLE_LABELS: Record<ModelRole, string> = {
   spark: "构思火花 / 开书策划",
@@ -1403,6 +1404,12 @@ export function App() {
             我的书库 {state?.books.length ? `(${state.books.length})` : ""}
           </button>
           <button
+            className={`nav-tab ${tab === "fanqie" ? "active" : ""}`}
+            onClick={() => setTab("fanqie")}
+          >
+            番茄数据
+          </button>
+          <button
             className={`nav-tab ${tab === "settings" ? "active" : ""}`}
             onClick={() => setTab("settings")}
           >
@@ -2562,6 +2569,8 @@ export function App() {
             )}
           </>
         )}
+
+        {tab === "fanqie" && <FanqiePanel />}
 
         {/* ==================== TAB 2: M2 本章导演台 ==================== */}
         {tab === "books" && (
